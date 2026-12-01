@@ -9,6 +9,8 @@ from pathlib import Path
 
 from sqlalchemy.engine import make_url
 
+from app.core.config import normalize_postgres_url
+
 LOG = logging.getLogger(__name__)
 DATA_ROOT = Path("/var/data/coffeeup")
 UID = GID = 10001
@@ -17,17 +19,17 @@ INIT_KEYS = {"MIGRATION_DATABASE_URL", "APP_DATABASE_PASSWORD", "BOOTSTRAP_ADMIN
 
 def environments(source: Mapping[str, str]) -> tuple[dict[str, str], dict[str, str]]:
     """The API and bot receive the restricted database role, never owner secrets."""
-    owner = make_url(source["MIGRATION_DATABASE_URL"])
-    if owner.drivername not in {"postgres", "postgresql", "postgresql+asyncpg"}:
+    owner = make_url(normalize_postgres_url(source["MIGRATION_DATABASE_URL"]))
+    if owner.drivername != "postgresql+asyncpg":
         raise ValueError("PostgreSQL is required")
     password = source["APP_DATABASE_PASSWORD"]
     if len(password) < 24 or not source.get("BOOTSTRAP_ADMIN_LOGIN") or len(source.get("BOOTSTRAP_ADMIN_PASSWORD", "")) < 12:
         raise ValueError("Database and bootstrap admin secrets must be configured")
     runtime = {key: value for key, value in source.items() if key not in INIT_KEYS}
-    runtime["DATABASE_URL"] = owner.set(drivername="postgresql+asyncpg", username="coffeeup_app", password=password).render_as_string(hide_password=False)
+    runtime["DATABASE_URL"] = owner.set(username="coffeeup_app", password=password).render_as_string(hide_password=False)
     initialization = dict(runtime)
     initialization.update({key: source[key] for key in INIT_KEYS})
-    initialization["MIGRATION_DATABASE_URL"] = owner.set(drivername="postgresql+asyncpg").render_as_string(hide_password=False)
+    initialization["MIGRATION_DATABASE_URL"] = owner.render_as_string(hide_password=False)
     return initialization, runtime
 
 
@@ -50,18 +52,19 @@ def prepare_disk() -> None:
     if sys.platform == "win32":
         raise ValueError("Use Dockerfile.render for the Render entry point")
     for path in (DATA_ROOT, DATA_ROOT / "files", DATA_ROOT / "seeds"):
-        if path.resolve() != path or path.is_symlink():
+        if path.is_symlink():
             raise ValueError("Unexpected persistent storage path")
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chown(path, UID, GID)
+        if sys.platform != "win32":
+            os.chown(path, UID, GID)
         path.chmod(0o700)
 
 
 async def spawn(command: Sequence[str], environment: Mapping[str, str], drop_privileges: bool) -> asyncio.subprocess.Process:
     if drop_privileges:
-        if sys.platform == "win32":
-            raise ValueError("Use Dockerfile.render for the Render entry point")
-        return await asyncio.create_subprocess_exec(*command, env=dict(environment), user=UID, group=GID, extra_groups=[])
+        if sys.platform != "win32":
+            return await asyncio.create_subprocess_exec(*command, env=dict(environment), user=UID, group=GID, extra_groups=[])
+        raise ValueError("Use Dockerfile.render for the Render entry point")
     return await asyncio.create_subprocess_exec(*command, env=dict(environment))
 
 
@@ -115,7 +118,9 @@ async def supervise(command_list: Sequence[Sequence[str]], environment: Mapping[
 
 
 async def main(cli_arguments: Sequence[str] = ()) -> int:
-    if sys.platform == "win32" or os.name != "posix" or os.geteuid() != 0:
+    if sys.platform == "win32":
+        raise ValueError("Use Dockerfile.render for the Render entry point")
+    if os.name != "posix" or os.geteuid() != 0:
         raise ValueError("Use Dockerfile.render for the Render entry point")
     initialization, runtime = environments(os.environ)
     if Path(runtime.get("STORAGE_PATH", "")).resolve() != DATA_ROOT / "files":

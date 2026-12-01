@@ -5,6 +5,32 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from sqlalchemy.engine import make_url
+
+SSLMODE_TO_ASYNCPG = {
+    "disable": "disable",
+    "allow": "allow",
+    "prefer": "prefer",
+    "require": "require",
+    "verify-ca": "verify-ca",
+    "verify-full": "verify-full",
+}
+
+
+def normalize_postgres_url(value: str) -> str:
+    """Convert standard Postgres URLs and sslmode query params for SQLAlchemy asyncpg."""
+    if not value:
+        return value
+    url = make_url(value)
+    if url.drivername in {"postgres", "postgresql"}:
+        url = url.set(drivername="postgresql+asyncpg")
+    if "sslmode" in url.query and "ssl" not in url.query:
+        query = dict(url.query)
+        mode = str(query.pop("sslmode")).lower()
+        if mode in SSLMODE_TO_ASYNCPG:
+            query["ssl"] = SSLMODE_TO_ASYNCPG[mode]
+        url = url.set(query=query)
+    return url.render_as_string(hide_password=False)
 
 
 class Settings(BaseSettings):
@@ -25,10 +51,8 @@ class Settings(BaseSettings):
     @field_validator("database_url", "migration_database_url", "test_database_url", mode="before")
     @classmethod
     def postgres_driver(cls, value: str) -> str:
-        # Managed Postgres providers return a standard PostgreSQL connection URL.
-        for prefix in ("postgres://", "postgresql://"):
-            if value.startswith(prefix):
-                return "postgresql+asyncpg://" + value[len(prefix):]
+        if isinstance(value, str):
+            return normalize_postgres_url(value)
         return value
 
     @field_validator("allowed_origins", mode="before")

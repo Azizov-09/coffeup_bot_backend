@@ -29,7 +29,10 @@ async def execute(action: str, request: Request, response: Response, db: AsyncSe
         return {"csrf_token": token}
     if action == "login":
         origin = request.headers.get("origin")
-        require(origin is None or origin in settings().allowed_origins or origin == str(request.base_url).rstrip("/"), "ORIGIN_INVALID", "Manbaga ruxsat yo‘q", 403)
+        same_origins = {str(request.base_url).rstrip("/")}
+        if settings().cookie_secure and request.base_url.scheme == "http" and request.base_url.netloc:
+            same_origins.add(f"https://{request.base_url.netloc}")
+        require(origin is None or origin in settings().allowed_origins or origin in same_origins, "ORIGIN_INVALID", "Manbaga ruxsat yo‘q", 403)
         token = request.headers.get("X-CSRF-Token", "")
         require(len(token) >= 32 and hmac.compare_digest(token, request.cookies.get("coffeeup_login_csrf", "")), "CSRF_INVALID", "Avval xavfsizlik tokenini oling", 403)
         user, raw, csrf = await login(db, body.login, body.password, request.client.host if request.client else "unknown")

@@ -70,7 +70,8 @@ async def provision(password: str) -> None:
             template = "ALTER ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD %L" if exists else "CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD %L"
             ddl = await connection.scalar(text("SELECT format(CAST(:template AS text), 'coffeeup_app', CAST(:password AS text))"), {"template": template, "password": password})
             await connection.exec_driver_sql(ddl)
-            await connection.execute(text("REVOKE CREATE ON SCHEMA public FROM PUBLIC"))
+            if await connection.scalar(text("SELECT has_schema_privilege('PUBLIC', 'public', 'CREATE')")):
+                await connection.execute(text("REVOKE CREATE ON SCHEMA public FROM PUBLIC"))
             await connection.execute(text("GRANT USAGE ON SCHEMA public TO coffeeup_app"))
             await connection.execute(text("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO coffeeup_app"))
             await connection.execute(text("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO coffeeup_app"))
@@ -78,8 +79,8 @@ async def provision(password: str) -> None:
                 if await connection.scalar(text("SELECT to_regclass(:table)"), {"table": table}):
                     await connection.exec_driver_sql(f"REVOKE UPDATE, DELETE ON {table} FROM coffeeup_app")
         print("Restricted runtime role provisioned. Credentials are not logged.")
-    except Exception:
-        raise SystemExit("Database role provisioning failed; check owner access. Credentials suppressed.") from None
+    except Exception as exc:
+        raise SystemExit(f"Database role provisioning failed ({type(exc).__name__}); check owner access. Credentials suppressed.") from None
     finally:
         await owner.dispose()
 
