@@ -11,6 +11,7 @@ from PIL import Image
 from sqlalchemy import func, select
 
 from app.bot import handlers
+from app.bot.ui import MENU, inline
 from app.db import models as m
 
 
@@ -44,6 +45,12 @@ async def test_offline_bot_registration_contact_catalog_cart_checkout_tracking(s
     state, bot, msg = context(), AsyncMock(spec=Bot), message("/start")
     await handlers.on_message(msg, state, bot)
     assert "COFFEEUP" in msg.answer.call_args.args[0]
+    # Telegram sends the full decorated label; it must still enter the order flow.
+    msg.text = MENU.keyboard[0][0].text
+    await handlers.on_message(msg, state, bot)
+    markup = msg.answer.call_args.kwargs["reply_markup"]
+    assert any(button.callback_data == "branch:"+seed["branch"] for row in markup.inline_keyboard for button in row)
+    assert all(button.style == "primary" for row in markup.inline_keyboard for button in row)
     msg.text = ""
     msg.contact = SimpleNamespace(user_id=111, phone_number="998000000001")
     await handlers.on_message(msg, state, bot)
@@ -79,11 +86,21 @@ async def test_offline_bot_gps_manual_address_and_cancel_navigation(seed, factor
     msg.text = "Toshkent test | Landmark | Entrance | 1 | Development"
     await handlers.on_message(msg, state, bot)
     assert (await state.get_data())["address"]["landmark"] == "Landmark"
-    msg.text = "Bekor qilish"
+    msg.text = MENU.keyboard[-1][-1].text
     await handlers.on_message(msg, state, bot)
     assert await state.get_state() is None and await state.get_data() == {}
     async with factory() as db:
         assert await db.scalar(select(func.count()).select_from(m.Address)) == 2
+
+
+async def test_keyboard_keeps_callback_payloads_and_free_text():
+    from app.bot.ui import normalize_menu_text
+    keyboard = inline([[('O‘chirish', 'remove:item-id'), ('Tasdiqlash', 'confirm')]])
+    remove, confirm = keyboard.inline_keyboard[0]
+    assert remove.callback_data == 'remove:item-id' and remove.style == 'danger'
+    assert confirm.callback_data == 'confirm' and confirm.style == 'success'
+    assert normalize_menu_text('📍 Uyim | mo‘ljal') == '📍 Uyim | mo‘ljal'
+    assert normalize_menu_text('Mening savatim') == 'Mening savatim'
 
 
 async def test_offline_bot_receipt_upload_uses_shared_payment_service(seed, factory, monkeypatch):

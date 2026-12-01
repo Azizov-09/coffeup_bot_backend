@@ -25,23 +25,9 @@ async def admin(login: str, name: str, password: str) -> None:
 
 
 async def seed() -> None:
-    require(settings().environment == "development", "SEED_FORBIDDEN", "Seed faqat development uchun")
-    async with SessionFactory.begin() as db:
-        if not await db.scalar(select(m.Branch.id).limit(1)):
-            db.add(m.Branch(name="Development filial", address="Toshkent (test)", latitude=41.3111, longitude=69.2797, opens_at="00:00", closes_at="00:00", active=True))
-        category = await db.scalar(select(m.Category).where(m.Category.name == "Development kofe"))
-        if not category:
-            category = m.Category(name="Development kofe")
-            db.add(category)
-            await db.flush()
-        product = await db.scalar(select(m.Product).where(m.Product.name == "Development Americano"))
-        if not product:
-            product = m.Product(category_id=category.id, name="Development Americano")
-            db.add(product)
-            await db.flush()
-            for size, price in [("S", 18000), ("M", 22000), ("L", 26000)]:
-                db.add(m.Variant(product_id=product.id, size=size, price=price))
-    print("Idempotent development catalog seed completed. No accounts or payment destinations seeded.")
+    from app.seeders import run as seed_run
+    await seed_run("catalog")
+    print("Idempotent catalog seeder completed.")
 
 
 async def seed_acceptance() -> None:
@@ -49,11 +35,10 @@ async def seed_acceptance() -> None:
     await seed()
     credentials = []
     async with SessionFactory.begin() as db:
-        branch = await db.scalar(select(m.Branch).where(m.Branch.name == "Development filial"))
-        if not branch:
-            branch = m.Branch(name="Development filial", address="SYNTHETIC DEVELOPMENT ONLY", latitude=41.3111, longitude=69.2797, opens_at="00:00", closes_at="00:00")
-            db.add(branch)
-            await db.flush()
+        branch_record = await db.get(m.SeedRecord, "branch:tashkent")
+        assert branch_record is not None
+        branch = await db.get(m.Branch, branch_record.resource_id)
+        assert branch is not None
         for login_name, role in [("dev_admin", "ADMIN"), ("dev_operator", "OPERATOR"), ("dev_barista", "BARISTA"), ("dev_customer", "CUSTOMER")]:
             password = secrets.token_urlsafe(24)
             user = await db.scalar(select(m.User).where(m.User.login == login_name))
@@ -112,6 +97,14 @@ async def run(args) -> None:
         elif args.command == "provision-db":
             secret = settings().app_database_password
             await provision(secret.get_secret_value() if secret else getpass.getpass("Runtime database password: "))
+        elif args.command in {"seed-users", "seed-demo"}:
+            from app.seeders import run as seed_run
+            result = await seed_run("users" if args.command == "seed-users" else "demo", credentials_path=args.credentials_path)
+            print("Seeder completed:", ", ".join(result["accounts"]))
+            print("Initial password file:", args.credentials_path, "(private; existing passwords preserved).")
+        elif args.command == "refresh-demo-menu":
+            from app.demo import refresh_menu
+            await refresh_menu()
     finally:
         await engine.dispose()
 
@@ -123,6 +116,10 @@ if __name__ == "__main__":
     create.add_argument("--login", required=True)
     create.add_argument("--name", default="Administrator")
     commands.add_parser("seed-dev")
+    for command_name in ("seed-users", "seed-demo"):
+        seed_parser = commands.add_parser(command_name)
+        seed_parser.add_argument("--credentials-path", type=Path, default=Path(".local/demo-credentials.json"))
     commands.add_parser("seed-acceptance")
     commands.add_parser("provision-db")
+    commands.add_parser("refresh-demo-menu")
     asyncio.run(run(parser.parse_args()))

@@ -23,7 +23,7 @@ async def lifespan(app: FastAPI):
     await engine.dispose()
 
 
-app = FastAPI(title="COFFEEUP.UZ API", version="1.0.0", lifespan=lifespan,
+app = FastAPI(title="COFFEEUP.UZ API", version="1.1.0", lifespan=lifespan,
               description="Integer UZS. UTC timestamps. Same-origin HttpOnly sessions. Manual payment verification only.")
 app.add_middleware(CORSMiddleware, allow_origins=settings().allowed_origins, allow_credentials=True,
                    allow_methods=["GET", "POST", "PATCH", "DELETE", "PUT"],

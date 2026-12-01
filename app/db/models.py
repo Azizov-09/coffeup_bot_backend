@@ -48,7 +48,7 @@ class User(Entity, Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     marketing_consent: Mapped[bool] = mapped_column(Boolean, default=False)
     bonus_balance: Mapped[int] = mapped_column(Integer, default=0)
-    __table_args__ = (CheckConstraint("bonus_balance >= 0"), CheckConstraint("role IN ('CUSTOMER','ADMIN','OPERATOR','BARISTA')"))
+    __table_args__ = (CheckConstraint("bonus_balance >= 0"), CheckConstraint("role IN ('CUSTOMER','ADMIN','OPERATOR','BARISTA','WAITER')", name="users_role_check"))
 
 
 class Session(Entity, Base):
@@ -344,3 +344,10 @@ class Operation(Entity, Base):
     request_hash: Mapped[str] = mapped_column(String(64))
     response: Mapped[dict[str, Any]] = mapped_column(JSON)
     __table_args__ = (UniqueConstraint("actor_id", "scope", "key"),)
+
+
+class SeedRecord(Base):
+    """Stable seed keys survive user edits to names and other display fields."""
+    __tablename__ = "seed_records"
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    resource_id: Mapped[str] = mapped_column(String(36))

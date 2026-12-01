@@ -52,7 +52,7 @@ async def list_entities(resource: str, db: AsyncSession, actor: m.User, **kwargs
 
 async def assignments(db: AsyncSession, employee: m.User, branch_ids: list[str]) -> None:
     require(len(set(branch_ids)) == len(branch_ids), "DUPLICATE_BRANCH", "Filiallar takrorlangan")
-    if employee.role in {"OPERATOR", "BARISTA"}:
+    if employee.role in {"OPERATOR", "BARISTA", "WAITER"}:
         require(bool(branch_ids), "BRANCH_REQUIRED", "Kamida bitta filial tanlang")
     for identity in branch_ids:
         branch = await get(db, m.Branch, identity)

@@ -83,13 +83,13 @@ class EmployeeCreate(Schema):
     name: Name
     login: str = Field(pattern=r"^[a-zA-Z0-9_.-]{3,80}$")
     password: str = Field(min_length=12, max_length=128)
-    role: Literal["ADMIN", "OPERATOR", "BARISTA"]
+    role: Literal["ADMIN", "OPERATOR", "BARISTA", "WAITER"]
     branch_ids: list[str] = Field(default_factory=list, max_length=100)
 
 
 class EmployeePatch(Version):
     name: Name
-    role: Literal["ADMIN", "OPERATOR", "BARISTA"]
+    role: Literal["ADMIN", "OPERATOR", "BARISTA", "WAITER"]
     branch_ids: list[str] = Field(default_factory=list, max_length=100)
 
 

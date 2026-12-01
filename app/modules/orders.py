@@ -121,6 +121,8 @@ async def price(db: AsyncSession, customer: m.User, data: s.Checkout) -> s.Quote
 
 
 async def notify(db: AsyncSession, order: m.Order, message: str) -> None:
+    if db.info.get("suppress_notifications"):
+        return
     targets = {order.customer_id}
     targets.update((await db.scalars(select(m.User.id).where(m.User.active.is_(True), m.User.role.in_(["ADMIN", "OPERATOR", "BARISTA"]), m.User.id.in_(select(m.Assignment.user_id).where(m.Assignment.branch_id == order.branch_id))))).all())
     for target in targets:
@@ -209,6 +211,8 @@ async def transition(db: AsyncSession, actor: m.User, identity: str, action: str
     target = ACTIONS[action]
     if actor.role == "CUSTOMER":
         require(target == "CANCELLED" and order.status == "NEW", "FORBIDDEN", "Bekor qilishga ruxsat yo‘q", 403)
+    if actor.role == "WAITER":
+        require(target in {"ACCEPTED", "DELIVERING", "COMPLETED", "CANCELLED"}, "FORBIDDEN", "Ofitsiantga bu amalga ruxsat yo‘q", 403)
     require(target in TRANSITIONS[order.status], "INVALID_TRANSITION", "Buyurtma holatini o‘zgartirib bo‘lmaydi", 409)
     payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == order.id))
     assert payment is not None

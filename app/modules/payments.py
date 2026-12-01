@@ -14,7 +14,7 @@ from app.modules.common import audit, get, version
 
 
 async def access(db: AsyncSession, actor: m.User, payment: m.Payment) -> m.Order:
-    require(actor.role != "BARISTA", "FORBIDDEN", "Ruxsat yo‘q", 403)
+    require(actor.role in {"ADMIN", "OPERATOR", "CUSTOMER"}, "FORBIDDEN", "Ruxsat yo‘q", 403)
     order = await get(db, m.Order, payment.order_id)
     await orders.access(db, actor, order)
     return order

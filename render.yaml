@@ -1,0 +1,49 @@
+# Paid service and Postgres. API + bot share one mounted private-files directory.
+services:
+  - type: web
+    name: coffeeup-backend
+    runtime: docker
+    region: frankfurt
+    plan: 1c-2g
+    branch: main
+    numInstances: 1
+    dockerfilePath: ./Dockerfile.render
+    dockerContext: .
+    healthCheckPath: /ready
+    autoDeployTrigger: commit
+    maxShutdownDelaySeconds: 60
+    disk:
+      name: coffeeup-private-data
+      mountPath: /var/data/coffeeup
+      sizeGB: 5
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: STORAGE_PATH
+        value: /var/data/coffeeup/files
+      - key: MIGRATION_DATABASE_URL
+        fromDatabase:
+          name: coffeeup-db
+          property: connectionString
+      - key: APP_DATABASE_PASSWORD
+        generateValue: true
+      - key: BOOTSTRAP_ADMIN_LOGIN
+        value: admin
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+      - key: BOT_ENABLED
+        value: "true"
+      - key: BOT_TOKEN
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+databases:
+  - name: coffeeup-db
+    region: frankfurt
+    plan: 0.1c-256mb
+    postgresMajorVersion: "18"
+    databaseName: coffeeup
+    user: coffeeup_owner
+    ipAllowList: []

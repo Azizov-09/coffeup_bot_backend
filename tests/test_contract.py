@@ -10,7 +10,7 @@ def test_published_contract_matches_application():
     published = json.loads(Path("openapi.json").read_text(encoding="utf-8"))
     OpenAPI.model_validate(published)
     assert published == app.openapi()
-    assert published["info"]["version"] == "1.0.0"
+    assert published["info"]["version"] == "1.1.0"
     expected = {
         "/health": "get", "/ready": "get", "/api/v1/auth/csrf": "get", "/api/v1/auth/login": "post",
         "/api/v1/auth/me": "get", "/api/v1/auth/logout": "post", "/api/v1/auth/change-password": "post",

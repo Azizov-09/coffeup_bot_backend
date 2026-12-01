@@ -2,7 +2,7 @@
 
 Python 3.13, FastAPI, SQLAlchemy 2 async, PostgreSQL, Alembic va Aiogram 3. Barcha manbalar ushbu `backend` ichida. Frontendga tegilmagan.
 
-API shartnomasi: **1.0.0**, [openapi.json](openapi.json), 75 path / 100 operation. Yakuniy tekshiruv va har bir talab holati [TASKS.md](TASKS.md)da. To‘liq production qabul holati uchun Telegram va Docker tekshiruvlari ham kerak.
+API shartnomasi: **1.1.0**, [openapi.json](openapi.json), 75 path / 100 operation. Yakuniy tekshiruv va har bir talab holati [TASKS.md](TASKS.md)da. To‘liq production qabul holati uchun Telegram va Docker tekshiruvlari ham kerak.
 
 ## Mahalliy ishga tushirish
 
@@ -16,11 +16,30 @@ cd D:\COFFEEUP\backend
 .\scripts\start-api.ps1
 ```
 
-Administrator parolini terminalda o‘zingiz kiritasiz (kamida 12 belgi). Production/demo hisoblar avtomatik yaratilmaydi. Xohishga ko‘ra faqat development katalogi uchun:
+Administrator parolini terminalda o'zingiz kiritasiz (kamida 12 belgi). Seederlar faqat alohida CLI buyrug'i bilan, `ENVIRONMENT=development` muhitida ishlaydi.
 
 ```powershell
+# Filial, 2 kategoriya, 5 kofe, o'lcham/narxlar va 3 qo'shimcha:
 .\.venv\Scripts\python.exe -m app.cli seed-dev
+# Katalog va admin/ofitsiant/operator/barista/mijoz hisoblari:
+.\.venv\Scripts\python.exe -m app.cli seed-users
+# Yuqoridagilar hamda turli holatdagi 6 buyurtma, promo, baho, murojaat, kampaniya qoralamasi:
+.\.venv\Scripts\python.exe -m app.cli seed-demo
 ```
+
+Manbalar `app/seeders/` ichida. Bu yozuvlar PostgreSQL bazasiga saqlanadi va haqiqiy API orqali ko'rinadi. Seeder ilova startida avtomatik ishga tushmaydi. `seed_records` jadvalidagi barqaror kalitlar qayta ishga tushirganda dublikatni oldini oladi; admin tahrirlagan nomlar, narxlar, buyurtma holatlari, parollar va bekor qilingan xodim ruxsatlari saqlanadi. `refresh-demo-menu` eski buyrug'i ham shu katalog seederini chaqiradi.
+
+| Login | Rol | Vazifasi |
+|---|---|---|
+| `demo_admin` | `ADMIN` | To'liq boshqaruv |
+| `demo_waiter` | `WAITER` | O'z filialida buyurtma yaratish, qabul qilish, topshirish, to'lanmagan buyurtmani bekor qilish |
+| `demo_operator` | `OPERATOR` | O'z filiali buyurtmalari va qo'lda to'lov tekshiruvi |
+| `demo_barista` | `BARISTA` | O'z filialida tayyorlash va tayyor deb belgilash |
+| `demo_customer`, `demo_customer_2` | `CUSTOMER` | Mijoz profillari |
+
+Boshlang'ich tasodifiy parollar faqat `.local/demo-credentials.json`ga yoziladi; Argon2id hashlar bazada saqlanadi. Fayl Gitdan chiqarilgan, Windows ACL yoki POSIX fayl ruxsatlari bilan himoyalangan. Qayta seed qilish parollarni yangilamaydi; hisob paroli keyin o'zgartirilgan bo'lsa, fayldagi boshlang'ich parol eskiradi. `.local` va bazani birga saqlang. Ofitsiant to'lov tasdiqlash/refund, chek fayllari, moliyaviy hisobot va xodimlar boshqaruviga kira olmaydi. `WAITER` alohida rol: frontend API qaytargan shu qiymatni ishlatadi.
+
+Demo buyurtmalar ilovaning narxlash, checkout, to'lov va holat almashtirish xizmatlari orqali yaratiladi. Buyurtmalar `DEMO SEED` bilan belgilanadi; naqd to'lov yozuvlari sinov uchun, haqiqiy savdo emas. Bonuslar yakunlash xizmati orqali hisoblanadi. Seeder Telegram xabarlari yubormaydi va bildirishnoma navbatiga yozmaydi; hech bir demo hisobga Telegram ID biriktirilmaydi. Karta/QR rekvizitlari va mavjud to'lov sozlamalari o'zgartirilmaydi.
 
 Mahalliy Python `.python313`, virtual muhit `.venv`, alohida PostgreSQL 18.7 binarlari va ma’lumotlari `.postgres` ichida. Klaster faqat `127.0.0.1:55432`ni tinglaydi. Development va test bazalari alohida. `.env`da tasodifiy lokal rekvizitlar bor; Gitga kiritilmaydi. Tizimdagi boshqa PostgreSQL xizmati o‘zgartirilmagan.
 
@@ -102,7 +121,7 @@ Testlar faqat alohida lokal `*_test` bazada ishlaydi; production yoki developmen
 
 ## Development hisoblari va qabul testi
 
-Hisoblar `dev_admin`, `dev_operator`, `dev_barista`, `dev_customer`. Tasodifiy parollar `.local/credentials.json`da, Gitdan chiqarilgan va Windows fayl ruxsatlari bilan himoyalangan. Parolni faqat o‘z lokal terminalingizda ko‘ring; chat yoki commitga ko‘chirmang. Operator/barista faqat `Development filial`ga biriktirilgan. Bu hisoblar productionda yaratilmaydi.
+Hisoblar `dev_admin`, `dev_operator`, `dev_barista`, `dev_customer`. Tasodifiy parollar `.local/credentials.json`da, Gitdan chiqarilgan va Windows fayl ruxsatlari bilan himoyalangan. Parolni faqat o‘z lokal terminalingizda ko‘ring; chat yoki commitga ko‘chirmang. Operator/barista katalog seederi yaratgan filialga biriktirilgan. Bu hisoblar productionda yaratilmaydi.
 
 ```powershell
 # Faqat development: hisoblarni yaratadi yoki parollarini yangilaydi.
@@ -142,4 +161,6 @@ Compose alohida migratsiya xizmatini kutadi; baza va yopiq fayllar named volumed
 
 Rasmiy tayanchlar: [FastAPI cookie javoblari](https://fastapi.tiangolo.com/advanced/response-cookies/), [SQLAlchemy async sessiyalari](https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html), [Aiogram polling](https://docs.aiogram.dev/en/latest/dispatcher/dispatcher.html), [uv Docker qo‘llanmasi](https://docs.astral.sh/uv/guides/integration/docker/), [PostgreSQL Windows binarlari](https://www.postgresql.org/download/windows/).
 
-# coffeup_bot_backend
+## Render deploy
+
+Render Blueprint va Docker sozlamalari [RENDER.md](RENDER.md), [render.yaml](render.yaml) va [Dockerfile.render](Dockerfile.render) fayllarida tayyorlangan.

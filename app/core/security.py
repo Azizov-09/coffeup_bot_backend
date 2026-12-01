@@ -51,7 +51,7 @@ def roles(user: User, *allowed: str) -> None:
 async def branch_access(db: AsyncSession, user: User, branch_id: str) -> None:
     if user.role == "ADMIN":
         return
-    require(user.role in {"OPERATOR", "BARISTA"}, "FORBIDDEN", "Ruxsat yo‘q", 403)
+    require(user.role in {"OPERATOR", "BARISTA", "WAITER"}, "FORBIDDEN", "Ruxsat yo‘q", 403)
     require(await db.get(Assignment, (user.id, branch_id)) is not None, "FORBIDDEN_BRANCH", "Filialga ruxsat yo‘q", 403)
 
 

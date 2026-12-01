@@ -3,7 +3,7 @@
   "info": {
     "title": "COFFEEUP.UZ API",
     "description": "Integer UZS. UTC timestamps. Same-origin HttpOnly sessions. Manual payment verification only.",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "paths": {
     "/health": {
@@ -325,7 +325,7 @@
           "auth"
         ],
         "summary": "Auth Me",
-        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, BARISTA. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, BARISTA, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "auth_me",
         "responses": {
           "200": {
@@ -443,7 +443,8 @@
           "CUSTOMER",
           "ADMIN",
           "OPERATOR",
-          "BARISTA"
+          "BARISTA",
+          "WAITER"
         ],
         "x-csrf-required": false,
         "security": [
@@ -459,7 +460,7 @@
           "auth"
         ],
         "summary": "Auth Logout",
-        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, BARISTA. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, BARISTA, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "auth_logout",
         "responses": {
           "200": {
@@ -577,7 +578,8 @@
           "CUSTOMER",
           "ADMIN",
           "OPERATOR",
-          "BARISTA"
+          "BARISTA",
+          "WAITER"
         ],
         "x-csrf-required": true,
         "security": [
@@ -594,7 +596,7 @@
           "auth"
         ],
         "summary": "Auth Password",
-        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, BARISTA. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, BARISTA, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "auth_password",
         "requestBody": {
           "content": {
@@ -722,7 +724,8 @@
           "CUSTOMER",
           "ADMIN",
           "OPERATOR",
-          "BARISTA"
+          "BARISTA",
+          "WAITER"
         ],
         "x-csrf-required": true,
         "security": [
@@ -5110,7 +5113,7 @@
           "cart"
         ],
         "summary": "Cart Get",
-        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "cart_get",
         "responses": {
           "200": {
@@ -5227,7 +5230,8 @@
         "x-roles": [
           "CUSTOMER",
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": false,
         "security": [
@@ -5243,7 +5247,7 @@
           "cart"
         ],
         "summary": "Cart Add",
-        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "cart_add",
         "requestBody": {
           "content": {
@@ -5370,7 +5374,8 @@
         "x-roles": [
           "CUSTOMER",
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": true,
         "security": [
@@ -5387,7 +5392,7 @@
           "cart"
         ],
         "summary": "Cart Update",
-        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "cart_update",
         "parameters": [
           {
@@ -5525,7 +5530,8 @@
         "x-roles": [
           "CUSTOMER",
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": true,
         "security": [
@@ -5540,7 +5546,7 @@
           "cart"
         ],
         "summary": "Cart Remove",
-        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "cart_remove",
         "parameters": [
           {
@@ -5678,7 +5684,8 @@
         "x-roles": [
           "CUSTOMER",
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": true,
         "security": [
@@ -5695,7 +5702,7 @@
           "addresses"
         ],
         "summary": "Addresses List",
-        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "addresses_list",
         "responses": {
           "200": {
@@ -5816,7 +5823,8 @@
         "x-roles": [
           "CUSTOMER",
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": false,
         "security": [
@@ -5830,7 +5838,7 @@
           "addresses"
         ],
         "summary": "Addresses Create",
-        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "addresses_create",
         "requestBody": {
           "content": {
@@ -5957,7 +5965,8 @@
         "x-roles": [
           "CUSTOMER",
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": true,
         "security": [
@@ -5974,7 +5983,7 @@
           "addresses"
         ],
         "summary": "Addresses Remove",
-        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "addresses_remove",
         "parameters": [
           {
@@ -6112,7 +6121,8 @@
         "x-roles": [
           "CUSTOMER",
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": true,
         "security": [
@@ -6129,7 +6139,7 @@
           "orders"
         ],
         "summary": "Orders Quote",
-        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "orders_quote",
         "requestBody": {
           "content": {
@@ -6256,7 +6266,8 @@
         "x-roles": [
           "CUSTOMER",
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": true,
         "security": [
@@ -6273,7 +6284,7 @@
           "orders"
         ],
         "summary": "Orders Create",
-        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "orders_create",
         "parameters": [
           {
@@ -6413,7 +6424,8 @@
         "x-roles": [
           "CUSTOMER",
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": true,
         "security": [
@@ -6428,7 +6440,7 @@
           "orders"
         ],
         "summary": "Orders List",
-        "description": "Allowed roles: ADMIN, OPERATOR, BARISTA, CUSTOMER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: ADMIN, OPERATOR, BARISTA, WAITER, CUSTOMER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "orders_list",
         "parameters": [
           {
@@ -6671,6 +6683,7 @@
           "ADMIN",
           "OPERATOR",
           "BARISTA",
+          "WAITER",
           "CUSTOMER"
         ],
         "x-csrf-required": false,
@@ -6687,7 +6700,7 @@
           "orders"
         ],
         "summary": "Orders Get",
-        "description": "Allowed roles: ADMIN, OPERATOR, BARISTA, CUSTOMER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: ADMIN, OPERATOR, BARISTA, WAITER, CUSTOMER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "orders_get",
         "parameters": [
           {
@@ -6816,6 +6829,7 @@
           "ADMIN",
           "OPERATOR",
           "BARISTA",
+          "WAITER",
           "CUSTOMER"
         ],
         "x-csrf-required": false,
@@ -6984,7 +6998,7 @@
           "orders"
         ],
         "summary": "Orders Accept",
-        "description": "Allowed roles: ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "orders_accept",
         "parameters": [
           {
@@ -7121,7 +7135,8 @@
         },
         "x-roles": [
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": true,
         "security": [
@@ -7448,7 +7463,7 @@
           "orders"
         ],
         "summary": "Orders Dispatch",
-        "description": "Allowed roles: ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "orders_dispatch",
         "parameters": [
           {
@@ -7585,7 +7600,8 @@
         },
         "x-roles": [
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": true,
         "security": [
@@ -7602,7 +7618,7 @@
           "orders"
         ],
         "summary": "Orders Complete",
-        "description": "Allowed roles: ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "orders_complete",
         "parameters": [
           {
@@ -7739,7 +7755,8 @@
         },
         "x-roles": [
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": true,
         "security": [
@@ -7756,7 +7773,7 @@
           "orders"
         ],
         "summary": "Orders Cancel",
-        "description": "Allowed roles: ADMIN, OPERATOR, CUSTOMER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: ADMIN, OPERATOR, WAITER, CUSTOMER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "orders_cancel",
         "parameters": [
           {
@@ -7894,6 +7911,7 @@
         "x-roles": [
           "ADMIN",
           "OPERATOR",
+          "WAITER",
           "CUSTOMER"
         ],
         "x-csrf-required": true,
@@ -7911,7 +7929,7 @@
           "orders"
         ],
         "summary": "Orders History",
-        "description": "Allowed roles: ADMIN, OPERATOR, BARISTA, CUSTOMER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: ADMIN, OPERATOR, BARISTA, WAITER, CUSTOMER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "orders_history",
         "parameters": [
           {
@@ -8044,6 +8062,7 @@
           "ADMIN",
           "OPERATOR",
           "BARISTA",
+          "WAITER",
           "CUSTOMER"
         ],
         "x-csrf-required": false,
@@ -8060,7 +8079,7 @@
           "orders"
         ],
         "summary": "Orders Repeat",
-        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: CUSTOMER, ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "orders_repeat",
         "parameters": [
           {
@@ -8188,7 +8207,8 @@
         "x-roles": [
           "CUSTOMER",
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": true,
         "security": [
@@ -10475,7 +10495,7 @@
           "customers"
         ],
         "summary": "Customers List",
-        "description": "Allowed roles: ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "customers_list",
         "parameters": [
           {
@@ -10716,7 +10736,8 @@
         },
         "x-roles": [
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": false,
         "security": [
@@ -10732,7 +10753,7 @@
           "customers"
         ],
         "summary": "Customers Get",
-        "description": "Allowed roles: ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "customers_get",
         "parameters": [
           {
@@ -10859,7 +10880,8 @@
         },
         "x-roles": [
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": false,
         "security": [
@@ -11027,7 +11049,7 @@
           "customers"
         ],
         "summary": "Customers Orders",
-        "description": "Allowed roles: ADMIN, OPERATOR. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
+        "description": "Allowed roles: ADMIN, OPERATOR, WAITER. Branch and object ownership restrictions apply. State-changing requests require X-CSRF-Token.",
         "operationId": "customers_orders",
         "parameters": [
           {
@@ -11277,7 +11299,8 @@
         },
         "x-roles": [
           "ADMIN",
-          "OPERATOR"
+          "OPERATOR",
+          "WAITER"
         ],
         "x-csrf-required": false,
         "security": [
@@ -18229,7 +18252,8 @@
             "enum": [
               "ADMIN",
               "OPERATOR",
-              "BARISTA"
+              "BARISTA",
+              "WAITER"
             ],
             "title": "Role"
           },
@@ -18270,7 +18294,8 @@
             "enum": [
               "ADMIN",
               "OPERATOR",
-              "BARISTA"
+              "BARISTA",
+              "WAITER"
             ],
             "title": "Role"
           },
@@ -20371,7 +20396,8 @@
           "CUSTOMER",
           "ADMIN",
           "OPERATOR",
-          "BARISTA"
+          "BARISTA",
+          "WAITER"
         ],
         "title": "Role"
       },

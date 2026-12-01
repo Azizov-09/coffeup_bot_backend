@@ -6,6 +6,7 @@ class Role(StrEnum):
     ADMIN = "ADMIN"
     OPERATOR = "OPERATOR"
     BARISTA = "BARISTA"
+    WAITER = "WAITER"
 
 
 class OrderStatus(StrEnum):

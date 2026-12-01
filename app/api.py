@@ -74,9 +74,9 @@ def register(method: str, path: str, operation: str, response: Any, body: Any = 
 
 register("GET", "/auth/csrf", "auth.csrf", s.CSRF, public=True)
 register("POST", "/auth/login", "auth.login", s.UserOut, s.Login, public=True)
-register("GET", "/auth/me", "auth.me", s.UserOut, allowed=("CUSTOMER", "ADMIN", "OPERATOR", "BARISTA"))
-register("POST", "/auth/logout", "auth.logout", s.OK, allowed=("CUSTOMER", "ADMIN", "OPERATOR", "BARISTA"))
-register("POST", "/auth/change-password", "auth.password", s.OK, s.PasswordChange, allowed=("CUSTOMER", "ADMIN", "OPERATOR", "BARISTA"))
+register("GET", "/auth/me", "auth.me", s.UserOut, allowed=("CUSTOMER", "ADMIN", "OPERATOR", "BARISTA", "WAITER"))
+register("POST", "/auth/logout", "auth.logout", s.OK, allowed=("CUSTOMER", "ADMIN", "OPERATOR", "BARISTA", "WAITER"))
+register("POST", "/auth/change-password", "auth.password", s.OK, s.PasswordChange, allowed=("CUSTOMER", "ADMIN", "OPERATOR", "BARISTA", "WAITER"))
 
 for path, name, incoming, patch, outgoing in [
     ("categories", "categories", s.CategoryIn, s.CategoryPatch, s.CategoryOut),
@@ -97,8 +97,10 @@ register("GET", "/products/{id}/image", "products.image_file", None, public=True
 register("PUT", "/products/{id}/availability/{branch_id}", "products.availability", s.OK, s.AvailabilityIn)
 register("GET", "/geo/nearest", "geo.nearest", list[s.NearbyBranch], public=True)
 
-customer_roles = ("CUSTOMER", "ADMIN", "OPERATOR")
-staff = ("ADMIN", "OPERATOR", "BARISTA")
+customer_roles = ("CUSTOMER", "ADMIN", "OPERATOR", "WAITER")
+staff = ("ADMIN", "OPERATOR", "BARISTA", "WAITER")
+order_staff = ("ADMIN", "OPERATOR", "WAITER")
+kitchen = ("ADMIN", "OPERATOR", "BARISTA")
 finance = ("ADMIN", "OPERATOR")
 register("GET", "/cart", "cart.get", s.CartOut, allowed=customer_roles)
 register("POST", "/cart/items", "cart.add", s.CartOut, s.CartItemIn, allowed=customer_roles)
@@ -113,7 +115,7 @@ register("GET", "/orders", "orders.list", s.Page[s.OrderOut], allowed=(*staff, "
 register("GET", "/orders/{id}", "orders.get", s.OrderOut, allowed=(*staff, "CUSTOMER"))
 register("PATCH", "/orders/{id}", "orders.update", s.OrderOut, s.OrderPatch, allowed=finance)
 for action in ("accept", "start-preparation", "mark-ready", "dispatch", "complete", "cancel"):
-    register("POST", "/orders/{id}/" + action, "orders." + action, s.OrderOut, s.Action, allowed=staff if action in {"start-preparation", "mark-ready"} else (*finance, "CUSTOMER") if action == "cancel" else finance)
+    register("POST", "/orders/{id}/" + action, "orders." + action, s.OrderOut, s.Action, allowed=kitchen if action in {"start-preparation", "mark-ready"} else (*order_staff, "CUSTOMER") if action == "cancel" else order_staff)
 register("GET", "/orders/{id}/history", "orders.history", list[s.HistoryOut], allowed=(*staff, "CUSTOMER"))
 register("POST", "/orders/{id}/repeat", "orders.repeat", s.CartOut, allowed=customer_roles)
 
@@ -130,10 +132,10 @@ register("POST", "/payment-settings/{id}/qr", "payment_settings.qr", s.PaymentSe
 register("GET", "/payment-settings/{id}/qr-file", "payment_settings.qr_file", None, binary=True)
 register("GET", "/payments/{id}/qr", "payments.qr_file", None, allowed=(*finance, "CUSTOMER"), binary=True)
 
-register("GET", "/customers", "customers.list", s.Page[s.UserOut], allowed=finance, paged=True)
-register("GET", "/customers/{id}", "customers.get", s.UserOut, allowed=finance)
+register("GET", "/customers", "customers.list", s.Page[s.UserOut], allowed=order_staff, paged=True)
+register("GET", "/customers/{id}", "customers.get", s.UserOut, allowed=order_staff)
 register("PATCH", "/customers/{id}", "customers.update", s.UserOut, s.CustomerPatch, allowed=finance)
-register("GET", "/customers/{id}/orders", "customers.orders", s.Page[s.OrderOut], allowed=finance, paged=True)
+register("GET", "/customers/{id}/orders", "customers.orders", s.Page[s.OrderOut], allowed=order_staff, paged=True)
 register("GET", "/customers/{id}/bonus-transactions", "customers.bonuses", s.Page[s.BonusOut], paged=True)
 register("GET", "/employees", "employees.list", s.Page[s.UserOut], paged=True)
 register("POST", "/employees", "employees.create", s.UserOut, s.EmployeeCreate)
