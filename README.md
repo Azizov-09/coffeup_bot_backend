@@ -141,3 +141,5 @@ docker compose --profile bot up -d bot
 Compose alohida migratsiya xizmatini kutadi; baza va yopiq fayllar named volumeda saqlanadi. PostgreSQL porti tashqariga ochilmaydi, API faqat loopbackda. Konteynerlar nonroot foydalanuvchida ishlaydi. Ushbu kompyuterda Docker mavjud emas: tasvirni build/run tekshiruvi bajarilmagan.
 
 Rasmiy tayanchlar: [FastAPI cookie javoblari](https://fastapi.tiangolo.com/advanced/response-cookies/), [SQLAlchemy async sessiyalari](https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html), [Aiogram polling](https://docs.aiogram.dev/en/latest/dispatcher/dispatcher.html), [uv Docker qo‘llanmasi](https://docs.astral.sh/uv/guides/integration/docker/), [PostgreSQL Windows binarlari](https://www.postgresql.org/download/windows/).
+
+# coffeup_bot_backend
