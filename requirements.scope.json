@@ -1,0 +1,1128 @@
+{
+  "project": "COFFEEUP.UZ",
+  "agent": "CODEX",
+  "role": "Principal Backend Engineer, Telegram Bot Engineer, Security Engineer and DevOps Engineer",
+  "mode": "AUTONOMOUS_ULTRA_FAST_TRACK",
+  "workspace": "D:/COFFEEUP/backend/",
+  "deadline": "2026-12-01T20:00:00+05:00",
+  "mission": "Implement the complete secure database-backed backend and Telegram bot. Deliver maximum verified functionality before the deadline.",
+  "workspace_isolation": {
+    "allowed_directory": "D:/COFFEEUP/backend/",
+    "forbidden_directory": "D:/COFFEEUP/frontend/",
+    "rules": [
+      "Verify current working directory before execution.",
+      "All project source files must remain inside backend.",
+      "Never read, create, edit or delete frontend files.",
+      "Never modify the parent project directory.",
+      "Never implement React or frontend UI.",
+      "Never change Gemini-owned files.",
+      "Communicate with frontend only through the published OpenAPI contract and running HTTP API.",
+      "Do not switch branches in a shared parent Git working tree.",
+      "Initialize independent Git repository only if no parent repository exists."
+    ]
+  },
+  "execution_permissions": {
+    "authorized": [
+      "Execute CMD and PowerShell commands",
+      "Install missing Python from official sources",
+      "Install Git if missing",
+      "Install PostgreSQL if necessary",
+      "Create Python virtual environment",
+      "Install pip dependencies",
+      "Configure isolated development and test databases",
+      "Create and modify backend files",
+      "Run database migrations",
+      "Start backend and Telegram bot",
+      "Run automated tests",
+      "Fix errors",
+      "Create verified local commits",
+      "Remove verified unused backend-generated files"
+    ],
+    "rules": [
+      "Do not ask routine technical questions.",
+      "Inspect installed tools before installing.",
+      "Use official installation sources.",
+      "Respect operating system security and required permission prompts.",
+      "Never disable antivirus, firewall or security controls.",
+      "Never modify unrelated software or databases.",
+      "Never expose secrets.",
+      "If external credentials are missing, continue independent tasks."
+    ]
+  },
+  "architecture": {
+    "style": "Pragmatic Clean Architecture Modular Monolith",
+    "principles": [
+      "SOLID",
+      "DRY",
+      "KISS",
+      "YAGNI",
+      "Secure by Default",
+      "Explicit Dependencies",
+      "Single Source of Truth"
+    ],
+    "stack": {
+      "language": "Python",
+      "api": "FastAPI",
+      "telegram": "Aiogram 3",
+      "database": "PostgreSQL",
+      "orm": "SQLAlchemy 2 async",
+      "database_driver": "asyncpg",
+      "migrations": "Alembic",
+      "validation": "Pydantic",
+      "configuration": "pydantic-settings",
+      "authentication": "Revocable server-side sessions",
+      "password_hashing": "Argon2id",
+      "testing": "Pytest",
+      "lint": "Ruff",
+      "typecheck": "Mypy",
+      "ocr": "Tesseract and pytesseract when available"
+    },
+    "rules": [
+      "API routes and Telegram handlers must remain thin.",
+      "API and bot must share the same business services.",
+      "Do not duplicate checkout, pricing or payment logic.",
+      "Use domain-oriented modules.",
+      "Keep transport, business logic and persistence separated.",
+      "Use PostgreSQL transactions for financial operations.",
+      "Do not create unnecessary repository abstraction layers.",
+      "Do not create unnecessary microservices.",
+      "Do not introduce Redis unless justified.",
+      "No god classes, circular imports or duplicated logic.",
+      "Keep files focused without excessive fragmentation.",
+      "Pin compatible dependencies.",
+      "No incomplete business logic or fake production responses."
+    ]
+  },
+  "project_structure": {
+    "suggested": [
+      "app/core/",
+      "app/db/",
+      "app/modules/",
+      "app/bot/",
+      "app/main.py",
+      "migrations/",
+      "tests/",
+      "pyproject.toml",
+      "alembic.ini",
+      "openapi.json",
+      ".env.example",
+      ".gitignore",
+      "Dockerfile",
+      "README.md",
+      "TASKS.md"
+    ],
+    "rules": [
+      "Adapt to existing valid source code.",
+      "Create only necessary files.",
+      "No empty folders.",
+      "No duplicate configuration files.",
+      "No unnecessary reports or boilerplate.",
+      "Preserve migrations, tests and dependency locks.",
+      "Maintain one task tracker."
+    ]
+  },
+  "phase_00_environment": {
+    "task_id": "BE-ENV-001",
+    "actions": [
+      "Inspect workspace, Python, pip, Git, PostgreSQL and Docker.",
+      "Check available disk space and required ports.",
+      "Install missing mandatory tools.",
+      "Create .venv.",
+      "Install compatible backend dependencies.",
+      "Create isolated development and test databases.",
+      "Configure environment variables."
+    ],
+    "dependencies": [
+      "fastapi",
+      "uvicorn",
+      "aiogram",
+      "sqlalchemy",
+      "asyncpg",
+      "alembic",
+      "pydantic-settings",
+      "python-dotenv",
+      "python-multipart",
+      "pwdlib[argon2]",
+      "httpx",
+      "Pillow",
+      "pytest",
+      "pytest-asyncio",
+      "ruff",
+      "mypy"
+    ],
+    "optional_dependencies": [
+      "pytesseract",
+      "pypdf"
+    ]
+  },
+  "phase_01_contract_first": {
+    "task_id": "BE-CONTRACT-001",
+    "priority": "CRITICAL_FIRST",
+    "target_time": "2026-12-01T15:00:00+05:00",
+    "instructions": [
+      "Create the complete machine-readable OpenAPI contract before full business implementation.",
+      "Define Pydantic request and response schemas.",
+      "Define all endpoint paths and HTTP methods.",
+      "Define authentication, permissions, enums and error responses.",
+      "Define pagination, filters, sorting and multipart upload schemas.",
+      "Include schema examples where useful.",
+      "Export contract to backend/openapi.json.",
+      "Do not expose unfinished endpoints as functional.",
+      "Report CONTRACT_READY immediately when the contract is valid.",
+      "Continue backend implementation without waiting for Gemini.",
+      "Keep the contract stable after publication.",
+      "Never silently change endpoint paths, enums or field names.",
+      "Report necessary breaking changes before implementation.",
+      "Regenerate and compare final FastAPI OpenAPI schema against the published contract."
+    ],
+    "output": {
+      "contract_file": "D:/COFFEEUP/backend/openapi.json",
+      "version": "1.0.0",
+      "api_base_url": "http://127.0.0.1:8000/api/v1",
+      "live_openapi_url": "http://127.0.0.1:8000/openapi.json",
+      "swagger_url": "http://127.0.0.1:8000/docs"
+    }
+  },
+  "shared_api_conventions": {
+    "prefix": "/api/v1",
+    "field_naming": "snake_case",
+    "json_encoding": "UTF-8",
+    "language": "uz-UZ",
+    "currency": "UZS",
+    "money_type": "integer",
+    "timezone_storage": "UTC",
+    "timezone_display": "Asia/Tashkent",
+    "datetime_format": "ISO-8601",
+    "roles": [
+      "CUSTOMER",
+      "ADMIN",
+      "OPERATOR",
+      "BARISTA"
+    ],
+    "order_statuses": [
+      "NEW",
+      "ACCEPTED",
+      "PREPARING",
+      "READY",
+      "DELIVERING",
+      "COMPLETED",
+      "CANCELLED"
+    ],
+    "payment_methods": [
+      "CASH",
+      "CARD_TRANSFER",
+      "QR_TRANSFER"
+    ],
+    "payment_statuses": [
+      "UNPAID",
+      "PENDING_VERIFICATION",
+      "PAID",
+      "REJECTED",
+      "REFUNDED"
+    ],
+    "fulfillment_types": [
+      "DELIVERY",
+      "PICKUP"
+    ],
+    "pagination": {
+      "query": [
+        "page",
+        "page_size"
+      ],
+      "response": [
+        "items",
+        "total",
+        "page",
+        "page_size"
+      ]
+    },
+    "error_format": {
+      "code": "MACHINE_READABLE_ERROR_CODE",
+      "message": "Uzbek user-friendly error message",
+      "details": {}
+    },
+    "authentication": {
+      "type": "HttpOnly session cookie",
+      "csrf": "Required for state-changing cookie-authenticated requests",
+      "csrf_header": "X-CSRF-Token",
+      "credentials": "include",
+      "session_revocation": true,
+      "development_proxy": "Frontend Vite proxy to 127.0.0.1:8000",
+      "production": "Same-origin HTTPS reverse proxy"
+    },
+    "concurrency": {
+      "idempotency_header": "Idempotency-Key",
+      "version_conflicts": "HTTP 409",
+      "rules": [
+        "Protect checkout and payment approval against repeated requests.",
+        "Use atomic state transitions.",
+        "Expose resource versions where concurrent edits are possible."
+      ]
+    }
+  },
+  "api_contract_scope": {
+    "health": [
+      "GET /health",
+      "GET /ready"
+    ],
+    "auth": [
+      "GET /auth/csrf",
+      "POST /auth/login",
+      "GET /auth/me",
+      "POST /auth/logout",
+      "POST /auth/change-password"
+    ],
+    "dashboard": [
+      "GET /dashboard/summary"
+    ],
+    "catalog": [
+      "GET /categories",
+      "POST /categories",
+      "PATCH /categories/{id}",
+      "DELETE /categories/{id}",
+      "GET /products",
+      "GET /products/{id}",
+      "POST /products",
+      "PATCH /products/{id}",
+      "DELETE /products/{id}",
+      "POST /products/{id}/image",
+      "GET /product-options",
+      "POST /product-options",
+      "PATCH /product-options/{id}",
+      "DELETE /product-options/{id}"
+    ],
+    "branches": [
+      "GET /branches",
+      "GET /branches/{id}",
+      "POST /branches",
+      "PATCH /branches/{id}",
+      "DELETE /branches/{id}"
+    ],
+    "orders": [
+      "GET /orders",
+      "GET /orders/{id}",
+      "POST /orders",
+      "PATCH /orders/{id}",
+      "POST /orders/{id}/accept",
+      "POST /orders/{id}/start-preparation",
+      "POST /orders/{id}/mark-ready",
+      "POST /orders/{id}/dispatch",
+      "POST /orders/{id}/complete",
+      "POST /orders/{id}/cancel",
+      "GET /orders/{id}/history"
+    ],
+    "payments": [
+      "GET /payments",
+      "GET /payments/{id}",
+      "GET /payments/{id}/receipts",
+      "GET /receipts/{id}/file",
+      "POST /payments/{id}/approve",
+      "POST /payments/{id}/reject",
+      "POST /payments/{id}/confirm-cash",
+      "POST /payments/{id}/refund",
+      "GET /payment-settings",
+      "PATCH /payment-settings/{id}",
+      "POST /payment-settings/{id}/qr"
+    ],
+    "customers": [
+      "GET /customers",
+      "GET /customers/{id}",
+      "PATCH /customers/{id}",
+      "GET /customers/{id}/orders",
+      "GET /customers/{id}/bonus-transactions"
+    ],
+    "employees": [
+      "GET /employees",
+      "POST /employees",
+      "PATCH /employees/{id}",
+      "POST /employees/{id}/deactivate"
+    ],
+    "marketing": [
+      "GET /promo-codes",
+      "POST /promo-codes",
+      "PATCH /promo-codes/{id}",
+      "DELETE /promo-codes/{id}",
+      "GET /bonus-transactions",
+      "GET /referrals",
+      "GET /campaigns",
+      "POST /campaigns",
+      "POST /campaigns/{id}/send",
+      "GET /reviews"
+    ],
+    "support": [
+      "GET /support",
+      "GET /support/{id}",
+      "POST /support/{id}/reply",
+      "POST /support/{id}/close"
+    ],
+    "reports": [
+      "GET /reports/summary",
+      "GET /reports/revenue",
+      "GET /reports/products",
+      "GET /reports/branches",
+      "GET /reports/export"
+    ],
+    "settings": [
+      "GET /settings",
+      "PATCH /settings",
+      "GET /audit-logs"
+    ],
+    "rules": [
+      "All listed paths except /health and /ready use /api/v1 prefix.",
+      "Use explicit role and branch permissions.",
+      "Add necessary endpoints before publishing the contract.",
+      "Specify every request body and response schema.",
+      "DELETE operations must archive referenced business entities where appropriate.",
+      "Do not expose internal Telegram-only services unnecessarily."
+    ]
+  },
+  "database": {
+    "task_id": "BE-DB-001",
+    "entities": [
+      "users",
+      "sessions",
+      "employee_branch_assignments",
+      "branches",
+      "categories",
+      "products",
+      "product_variants",
+      "product_options",
+      "addresses",
+      "carts",
+      "cart_items",
+      "orders",
+      "order_items",
+      "order_status_history",
+      "payments",
+      "payment_receipts",
+      "payment_settings",
+      "promo_codes",
+      "promo_redemptions",
+      "bonus_transactions",
+      "referrals",
+      "favorites",
+      "reviews",
+      "support_messages",
+      "campaigns",
+      "notifications",
+      "audit_logs",
+      "system_settings"
+    ],
+    "integrity": [
+      "Foreign keys and unique constraints",
+      "Check constraints and appropriate indexes",
+      "Integer monetary values",
+      "Immutable order price snapshots",
+      "Immutable payment destination snapshots",
+      "Transactional checkout",
+      "Transactional payment verification",
+      "Concurrency-safe bonus and promo operations",
+      "Reproducible Alembic migrations",
+      "Separate idempotent development seed",
+      "No production demo accounts"
+    ]
+  },
+  "tasks": {
+    "BE-AUTH-001": {
+      "priority": "P0",
+      "requirements": [
+        "Secure login and logout",
+        "Argon2id password hashing",
+        "Session expiration and revocation",
+        "Password change invalidates existing sessions",
+        "HttpOnly cookies",
+        "CSRF protection",
+        "Login rate limiting",
+        "Administrator initialization command",
+        "Server-side role permissions",
+        "Branch-level access isolation",
+        "Object-level authorization"
+      ]
+    },
+    "BE-CAT-001": {
+      "priority": "P0",
+      "requirements": [
+        "Category CRUD",
+        "Product CRUD and archiving",
+        "Product images",
+        "S M L sizes",
+        "Size-based prices",
+        "Hot and cold options",
+        "Sugar levels",
+        "Syrups",
+        "Toppings",
+        "Additional ingredients",
+        "Configurable valid product combinations",
+        "Product availability",
+        "Branch-specific availability"
+      ]
+    },
+    "BE-CART-001": {
+      "priority": "P0",
+      "requirements": [
+        "Persistent cart",
+        "Add and remove products",
+        "Edit product options",
+        "Quantity management",
+        "Server-side price calculation",
+        "Addon price calculation",
+        "Delivery fee calculation",
+        "Promo and bonus integration",
+        "Final checkout calculation",
+        "Price-change confirmation",
+        "Idempotent order creation"
+      ]
+    },
+    "BE-GEO-001": {
+      "priority": "P0",
+      "requirements": [
+        "Telegram GPS location sharing",
+        "Latitude and longitude validation",
+        "Manual address input",
+        "Saved addresses",
+        "Landmark",
+        "Entrance and apartment",
+        "Delivery instructions",
+        "Delivery and pickup",
+        "Branch selection",
+        "Branch opening hours",
+        "Delivery pricing",
+        "Minimum order amount",
+        "Nearest eligible branch suggestion",
+        "Google Maps and Yandex Maps links"
+      ],
+      "rules": [
+        "Pickup does not require GPS.",
+        "Delivery requires a valid address or GPS.",
+        "Straight-line distance must not be presented as road distance.",
+        "Location data is accessible only to authorized staff."
+      ]
+    },
+    "BE-ORD-001": {
+      "priority": "P0",
+      "requirements": [
+        "Unique order number",
+        "Customer and branch assignment",
+        "Product and price snapshots",
+        "Validated order state transitions",
+        "Order status history",
+        "Estimated preparation time",
+        "Special instructions",
+        "Order cancellation with reason",
+        "Manual operator order creation",
+        "Safe order editing",
+        "Concurrency protection",
+        "Order repetition using current prices"
+      ],
+      "transitions": {
+        "NEW": [
+          "ACCEPTED",
+          "CANCELLED"
+        ],
+        "ACCEPTED": [
+          "PREPARING",
+          "CANCELLED"
+        ],
+        "PREPARING": [
+          "READY",
+          "CANCELLED"
+        ],
+        "READY": [
+          "DELIVERING",
+          "COMPLETED",
+          "CANCELLED"
+        ],
+        "DELIVERING": [
+          "COMPLETED",
+          "CANCELLED"
+        ],
+        "COMPLETED": [],
+        "CANCELLED": []
+      },
+      "rules": [
+        "Pickup skips DELIVERING.",
+        "Delivery requires DELIVERING before completion.",
+        "Transfer payment must be verified before preparation.",
+        "Cash may enter preparation before payment.",
+        "Completion requires confirmed payment.",
+        "Paid order modification requires financial reconciliation.",
+        "Cancelled paid orders require refund reconciliation.",
+        "Order status and payment status are independent."
+      ]
+    },
+    "BE-PAY-001": {
+      "priority": "P0",
+      "mode": "REAL_MANUAL_PAYMENTS_ONLY",
+      "methods": {
+        "CASH": [
+          "Create order with UNPAID status.",
+          "Authorized employee confirms actual cash receipt.",
+          "Audit the confirmation."
+        ],
+        "CARD_TRANSFER": [
+          "Admin configures authorized recipient card and name.",
+          "Show customer the exact amount and payment details.",
+          "Customer transfers independently.",
+          "Customer uploads receipt.",
+          "Operator checks actual received funds.",
+          "Operator approves or rejects receipt.",
+          "Support rejection reason and resubmission."
+        ],
+        "QR_TRANSFER": [
+          "Admin uploads legitimate payment QR image.",
+          "Show QR image and exact payment amount.",
+          "Allow image saving for payment from the same device.",
+          "Customer scans and pays independently.",
+          "Customer uploads receipt.",
+          "Operator verifies actual received funds."
+        ]
+      },
+      "integrity": [
+        "Atomic payment confirmation",
+        "Idempotent approval",
+        "Payment amount validation",
+        "Duplicate receipt detection",
+        "Verifier identity",
+        "Payment timestamps",
+        "Payment audit history",
+        "Manual refund recording",
+        "Refund reason",
+        "Actual payment destination history",
+        "Exclude unpaid funds from collected revenue"
+      ],
+      "forbidden": [
+        "Click API integration",
+        "Payme API integration",
+        "Bank API integration",
+        "Fake transactions",
+        "Automatic payment approval",
+        "Automatic approval based on uploaded receipts",
+        "Collecting customer PIN, CVV or SMS OTP"
+      ]
+    },
+    "BE-RECEIPT-001": {
+      "priority": "P0",
+      "requirements": [
+        "Telegram receipt upload",
+        "Image receipt support",
+        "Safe PDF receipt support where feasible",
+        "Private file storage",
+        "File content validation",
+        "Upload size limits",
+        "Image dimension limits",
+        "Random safe filenames",
+        "Authenticated receipt access",
+        "SHA-256 duplicate detection",
+        "Receipt verification queue",
+        "Receipt approval and rejection history"
+      ]
+    },
+    "BE-OCR-001": {
+      "priority": "P1",
+      "requirements": [
+        "Install Tesseract from trusted source if feasible.",
+        "Extract receipt amount.",
+        "Extract date and transaction reference.",
+        "Warn about incorrect amount.",
+        "Warn about duplicate references.",
+        "Store extraction confidence and errors.",
+        "Never automatically confirm payment.",
+        "Manual verification must work without OCR."
+      ]
+    },
+    "BE-BOT-001": {
+      "priority": "P0",
+      "framework": "Aiogram 3",
+      "main_menu": [
+        "Kofe buyurtma qilish",
+        "Mening savatim",
+        "Buyurtmalarim",
+        "Sevimlilar",
+        "Bonuslarim",
+        "Aksiyalar",
+        "Filiallar",
+        "Profilim",
+        "Operator bilan aloqa"
+      ],
+      "requirements": [
+        "Start command",
+        "Telegram user registration",
+        "Name and phone registration",
+        "Validate shared contact ownership",
+        "Customer profile",
+        "Category and product browsing",
+        "Product image display",
+        "Size and addon selection",
+        "Quantity selection",
+        "Persistent cart",
+        "Checkout",
+        "GPS and manual address",
+        "Branch selection",
+        "Cash, card and QR payment selection",
+        "Receipt photo or document submission",
+        "Order confirmation",
+        "Order tracking",
+        "Order history",
+        "Repeat order",
+        "Favorites",
+        "Bonus information",
+        "Referral links",
+        "Promo codes",
+        "Customer support",
+        "Ratings and reviews",
+        "Back and cancel navigation",
+        "Main menu navigation",
+        "Safe callback validation",
+        "Safe restart behavior"
+      ],
+      "rules": [
+        "Use shared business services.",
+        "Never duplicate backend pricing or payment logic.",
+        "Validate Telegram callback ownership.",
+        "Prevent duplicate order creation.",
+        "Do not publish buttons for unfinished features.",
+        "Store bot token only in environment variables."
+      ]
+    },
+    "BE-STAFF-001": {
+      "priority": "P0",
+      "requirements": [
+        "Administrator resource management",
+        "Employee account management",
+        "Branch assignment",
+        "Operator order queue",
+        "Operator customer contact access",
+        "Operator payment verification",
+        "Operator delivery management",
+        "Barista preparation queue",
+        "Barista start and ready actions",
+        "Order waiting time",
+        "Role-specific response schemas"
+      ],
+      "security": [
+        "Barista cannot access payment receipts.",
+        "Barista cannot access financial reports.",
+        "Barista cannot access customer address or phone.",
+        "Operators cannot access unauthorized branches.",
+        "Only administrators can manage payment destinations."
+      ]
+    },
+    "BE-NTF-001": {
+      "priority": "P0",
+      "requirements": [
+        "Persist notification jobs.",
+        "Notify order creation.",
+        "Notify receipt submission.",
+        "Notify payment approval and rejection.",
+        "Notify order acceptance.",
+        "Notify preparation.",
+        "Notify ready status.",
+        "Notify delivery.",
+        "Notify completion and cancellation.",
+        "Retry transient Telegram failures.",
+        "Do not corrupt orders when notifications fail.",
+        "Respect Telegram rate limits."
+      ]
+    },
+    "BE-MKT-001": {
+      "priority": "P1",
+      "requirements": [
+        "Fixed and percentage promo codes",
+        "Expiration dates",
+        "Usage limits",
+        "Per-customer limits",
+        "Minimum order amounts",
+        "Atomic promo redemption",
+        "Bonus earning",
+        "Bonus spending",
+        "Bonus ledger",
+        "Referral rewards",
+        "Self-referral prevention",
+        "Duplicate reward prevention",
+        "Refund reward reversal",
+        "Favorites",
+        "Reviews",
+        "Customer support",
+        "Promotional campaigns",
+        "Customer consent and opt-out"
+      ],
+      "rules": [
+        "Award rewards only after eligible paid completed orders.",
+        "Never allow negative bonus balance.",
+        "Do not send real campaigns during development tests."
+      ]
+    },
+    "BE-RPT-001": {
+      "priority": "P1",
+      "requirements": [
+        "Daily, weekly and monthly collected revenue",
+        "Order counts by status",
+        "Average order value",
+        "Bestselling products",
+        "Active customers",
+        "Payment method statistics",
+        "Pending payments",
+        "Refunds",
+        "Branch statistics",
+        "Discount and bonus statistics",
+        "Date range filters",
+        "Branch filters",
+        "CSV export"
+      ],
+      "rules": [
+        "Calculate statistics from actual database records.",
+        "Never hardcode KPI values.",
+        "Separate confirmed, pending and refunded payments.",
+        "Use Asia/Tashkent reporting boundaries.",
+        "Prevent CSV formula injection."
+      ]
+    }
+  },
+  "security": {
+    "task_id": "BE-SEC-001",
+    "requirements": [
+      "Default-deny authorization",
+      "Argon2id password hashing",
+      "Revocable sessions",
+      "Secure production cookies",
+      "CSRF protection",
+      "Explicit allowed origins",
+      "Request validation",
+      "SQL injection prevention",
+      "IDOR prevention",
+      "Privilege escalation prevention",
+      "Branch isolation",
+      "Rate limiting",
+      "Secure file uploads",
+      "Private receipt storage",
+      "Path traversal prevention",
+      "Sensitive log redaction",
+      "Secrets stored outside Git",
+      "Production debug disabled",
+      "HTTPS-ready deployment",
+      "Database not publicly exposed",
+      "Least privilege database account",
+      "Transactional financial integrity",
+      "Audit payment destination changes",
+      "Audit payment confirmation and refunds",
+      "Dependency security checks"
+    ],
+    "release_blockers": [
+      "Authentication bypass",
+      "Unauthorized data access",
+      "Public receipt exposure",
+      "Duplicate payment confirmation",
+      "Duplicate checkout",
+      "Incorrect financial calculations",
+      "Unverified transfer fulfillment",
+      "Hardcoded production secrets",
+      "Critical exploitable vulnerabilities"
+    ]
+  },
+  "testing": {
+    "task_id": "BE-QA-001",
+    "mandatory": [
+      "Ruff check",
+      "Mypy",
+      "Pytest unit tests",
+      "Real PostgreSQL integration tests",
+      "Fresh Alembic migration",
+      "Migration consistency check",
+      "Authentication tests",
+      "Role authorization tests",
+      "Branch isolation tests",
+      "Order lifecycle tests",
+      "Duplicate checkout tests",
+      "Concurrent payment approval tests",
+      "Receipt file security tests",
+      "Location validation tests",
+      "Price tampering tests",
+      "Bonus and promo integrity tests",
+      "Notification failure tests",
+      "OpenAPI contract consistency",
+      "Dependency security audit"
+    ],
+    "end_to_end": [
+      "Customer registration to delivery with cash",
+      "Customer registration to pickup with card transfer",
+      "QR transfer with rejected and resubmitted receipt",
+      "Admin catalog update visible in Telegram",
+      "Operator accepts and barista prepares order",
+      "Unpaid transfer cannot enter preparation",
+      "Unauthorized employee cannot access private data"
+    ],
+    "rules": [
+      "Never fake PASS results.",
+      "Do not weaken tests to hide defects.",
+      "Separate mocked tests from real database tests.",
+      "Do not use production database for destructive tests.",
+      "Telegram live smoke test requires real configured token.",
+      "Report unavailable live verification as BLOCKED."
+    ]
+  },
+  "deployment": {
+    "task_id": "BE-DEP-001",
+    "requirements": [
+      "Backend Dockerfile",
+      "Backend-owned compose configuration",
+      "PostgreSQL persistent storage",
+      "Private receipt volume",
+      "Backend startup command",
+      "Telegram bot startup command",
+      "Health and readiness endpoints",
+      "Migration command",
+      "Administrator initialization command",
+      "Backup and restore instructions",
+      "Graceful shutdown",
+      "Production environment example"
+    ],
+    "rules": [
+      "Do not modify frontend deployment files.",
+      "Use port 8000 for development API.",
+      "Bind local development services to loopback.",
+      "Do not invent VPS credentials.",
+      "Do not claim production deployment without verification."
+    ]
+  },
+  "task_tracking": {
+    "file": "TASKS.md",
+    "statuses": [
+      "PENDING",
+      "IN_PROGRESS",
+      "IMPLEMENTED",
+      "VERIFIED",
+      "PARTIAL",
+      "BLOCKED"
+    ],
+    "rules": [
+      "Track every task ID and every nested requirement.",
+      "Record implementation files and test evidence.",
+      "Never silently omit requirements.",
+      "Never mark incomplete logic VERIFIED.",
+      "No empty handlers.",
+      "No fake API endpoints.",
+      "No critical TODO placeholders.",
+      "No disconnected database operations.",
+      "Reconcile original requirements against source code and tests.",
+      "Keep tracker updated throughout implementation."
+    ]
+  },
+  "schedule": [
+    {
+      "target": "15:00",
+      "deliverable": "Environment inspection, initial foundation and published OpenAPI contract"
+    },
+    {
+      "target": "16:00",
+      "deliverable": "Database, authentication, catalog and order services"
+    },
+    {
+      "target": "17:15",
+      "deliverable": "Telegram ordering, GPS and manual payment workflow"
+    },
+    {
+      "target": "18:15",
+      "deliverable": "Staff APIs, notifications and remaining business features"
+    },
+    {
+      "target": "19:00",
+      "deliverable": "Integration-ready backend and contract verification"
+    },
+    {
+      "target": "20:00",
+      "deliverable": "Critical regression, security, cleanup and acceptance"
+    }
+  ],
+  "final_acceptance": {
+    "required": [
+      "Actual backend status",
+      "Actual Telegram bot status",
+      "Actual database migration result",
+      "OpenAPI contract version",
+      "Implemented task IDs",
+      "Verified task IDs",
+      "Partial and blocked task IDs",
+      "Missing requirements",
+      "Executed test commands and results",
+      "Security findings",
+      "Startup commands",
+      "Local API URL",
+      "Git commit hash if committed",
+      "External blockers"
+    ],
+    "policy": "Never declare full completion unless all required scope is verified."
+  },
+  "final_instruction": [
+    "START EXECUTION IMMEDIATELY.",
+    "Stay strictly inside backend directory.",
+    "Publish OpenAPI contract first.",
+    "Continue implementation autonomously.",
+    "Complete P0 before optional P1.",
+    "Do not stop after planning.",
+    "Do not create unnecessary files.",
+    "Do not skip tasks silently.",
+    "Do not compromise financial security for speed.",
+    "Do not touch frontend.",
+    "Deliver maximum verified functionality before 20:00."
+  ],
+  "emergency_final_acceptance": {
+    "mode": "EMERGENCY_FINAL_ACCEPTANCE",
+    "project": "COFFEEUP.UZ",
+    "workspace": "D:/COFFEEUP/backend/",
+    "deadline": "2026-12-01T20:00:00+05:00",
+    "priority": "CRITICAL",
+    "baseline": {
+      "existing_files": 55,
+      "written_lines": 4087,
+      "postgresql_version": "18.7",
+      "postgresql_port": 55432,
+      "integration_tests_passed": 20,
+      "openapi_version": "1.0.0",
+      "openapi_operations": 100,
+      "contract_status": "READY"
+    },
+    "rules": [
+      "Resume existing implementation immediately.",
+      "Do not restart the project.",
+      "Do not rewrite working architecture.",
+      "Do not reinstall working dependencies.",
+      "Do not repeat previously passed audits without a reason.",
+      "Stay strictly inside backend directory.",
+      "Never modify frontend files.",
+      "Prioritize startup and real integration.",
+      "Do not ask routine questions.",
+      "Do not silently omit unfinished requirements.",
+      "Never fabricate successful results."
+    ],
+    "execution_order": [
+      {
+        "id": "FINAL-01",
+        "priority": "IMMEDIATE",
+        "tasks": [
+          "Inspect current working tree.",
+          "Identify incomplete critical implementation.",
+          "Verify existing database availability.",
+          "Verify development environment configuration.",
+          "Start real backend API immediately on 127.0.0.1:8000.",
+          "Verify health and readiness endpoints.",
+          "Verify live OpenAPI endpoint.",
+          "Report API_READY immediately when startup succeeds.",
+          "Keep backend service running for Gemini integration."
+        ]
+      },
+      {
+        "id": "FINAL-02",
+        "priority": "P0",
+        "tasks": [
+          "Create isolated development ADMIN account.",
+          "Create isolated development OPERATOR account.",
+          "Create isolated development BARISTA account.",
+          "Assign test branches correctly.",
+          "Create clearly labeled development catalog data.",
+          "Create synthetic test orders and receipts.",
+          "Provide secure local test credential instructions.",
+          "Never commit test passwords or secrets."
+        ]
+      },
+      {
+        "id": "FINAL-03",
+        "priority": "P0",
+        "tasks": [
+          "Verify authentication and CSRF.",
+          "Verify administrator catalog CRUD.",
+          "Verify order creation.",
+          "Verify GPS and manual delivery address.",
+          "Verify cash payment confirmation.",
+          "Verify card transfer receipt submission.",
+          "Verify QR payment configuration.",
+          "Verify receipt rejection and approval.",
+          "Verify operator order acceptance.",
+          "Verify barista preparation and ready actions.",
+          "Verify order completion.",
+          "Verify collected revenue calculations."
+        ]
+      },
+      {
+        "id": "FINAL-04",
+        "priority": "P0",
+        "tasks": [
+          "Inspect Telegram bot entry point.",
+          "Verify all required routers are registered.",
+          "Verify registration and contact sharing.",
+          "Verify catalog and cart handlers.",
+          "Verify checkout handlers.",
+          "Verify GPS request_location handler.",
+          "Verify manual address handler.",
+          "Verify payment method selection.",
+          "Verify receipt upload handler.",
+          "Verify order tracking.",
+          "Verify notification worker.",
+          "Start Telegram bot if BOT_TOKEN is configured.",
+          "If token is missing, report live Telegram test as BLOCKED and continue."
+        ]
+      },
+      {
+        "id": "FINAL-05",
+        "priority": "P1",
+        "tasks": [
+          "Check original TASKS.md requirements.",
+          "Fix missing critical handlers or endpoints.",
+          "Check promo codes and bonus operations.",
+          "Check referrals and favorites.",
+          "Check support and reviews.",
+          "Check reports and CSV export.",
+          "Check OCR availability.",
+          "Preserve manual receipt verification if OCR is unavailable.",
+          "Record every unfinished feature explicitly."
+        ]
+      },
+      {
+        "id": "FINAL-06",
+        "priority": "RELEASE",
+        "tasks": [
+          "Run final Ruff check.",
+          "Run final Mypy check.",
+          "Run complete Pytest suite.",
+          "Verify database migration consistency.",
+          "Verify actual API against published OpenAPI contract.",
+          "Fix critical contract mismatches.",
+          "Verify no critical security regressions.",
+          "Remove only verified unnecessary generated files.",
+          "Update TASKS.md.",
+          "Create final local Git commit."
+        ]
+      }
+    ],
+    "handoff": {
+      "api_url": "http://127.0.0.1:8000",
+      "contract_url": "http://127.0.0.1:8000/openapi.json",
+      "swagger_url": "http://127.0.0.1:8000/docs",
+      "contract_file": "D:/COFFEEUP/backend/openapi.json",
+      "required": [
+        "API startup status",
+        "Development staff login instructions",
+        "Database status",
+        "Implemented endpoints",
+        "Incomplete endpoints",
+        "Exact backend startup command",
+        "Exact Telegram bot startup command"
+      ]
+    },
+    "final_report": [
+      "BACKEND_STATUS",
+      "DATABASE_STATUS",
+      "API_STATUS",
+      "TELEGRAM_BOT_STATUS",
+      "PAYMENT_STATUS",
+      "SECURITY_STATUS",
+      "OPENAPI_CONSISTENCY",
+      "ACTUAL_TEST_RESULTS",
+      "VERIFIED_TASKS",
+      "UNFINISHED_TASKS",
+      "STARTUP_COMMANDS",
+      "GIT_COMMIT",
+      "REMAINING_BLOCKERS"
+    ],
+    "final_instruction": "START NOW. Make the API available before spending time on secondary improvements. Preserve working code. Deliver the maximum verified functionality before 20:00."
+  }
+}

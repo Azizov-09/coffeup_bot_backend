@@ -1,0 +1,415 @@
+"""Telegram transport: collect choices, call the same application services as HTTP."""
+import io
+import secrets
+from typing import Any
+
+from aiogram import Bot, Router
+from aiogram.fsm.context import FSMContext
+from aiogram.types import (
+    CallbackQuery,
+    FSInputFile,
+    KeyboardButton,
+    Message,
+    ReplyKeyboardMarkup,
+)
+from fastapi import UploadFile
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from app.bot.services import customer
+from app.bot.ui import MENU, inline
+from app.core.errors import DomainError, require
+from app.db import models as m
+from app.db.session import SessionFactory
+from app.modules import customers, files, orders, payments
+from app.modules import schemas as s
+from app.modules.common import get
+
+router = Router()
+
+
+async def show_branches(message: Message) -> None:
+    async with SessionFactory() as db:
+        branches = (await db.scalars(select(m.Branch).where(m.Branch.active.is_(True)).order_by(m.Branch.name))).all()
+    await message.answer("Filialni tanlang" if branches else "Hozircha faol filial yo‘q", reply_markup=inline([[(b.name, "branch:"+b.id)] for b in branches]))
+
+
+async def show_products(message: Message, category_id: str | None = None, page: int = 0) -> None:
+    async with SessionFactory() as db:
+        if not category_id:
+            categories = (await db.scalars(select(m.Category).where(m.Category.active.is_(True)).order_by(m.Category.sort_order, m.Category.name))).all()
+            rows = [[(c.name, "category:"+c.id)] for c in categories]
+            text = "Kategoriyani tanlang" if rows else "Menyu hali sozlanmagan"
+        else:
+            category = await get(db, m.Category, category_id)
+            require(category.active, "UNAVAILABLE", "Kategoriya faol emas")
+            products = (await db.scalars(select(m.Product).where(m.Product.category_id == category_id, m.Product.active.is_(True)).order_by(m.Product.name, m.Product.id).offset(page*15).limit(16))).all()
+            rows = [[(p.name, "product:"+p.id)] for p in products[:15]]
+            if len(products) > 15:
+                rows.append([("Keyingi", f"page:{category_id}:{page+1}")])
+            rows.append([("Kategoriyalar", "categories")])
+            text = category.name
+    await message.answer(text, reply_markup=inline(rows))
+
+
+async def show_cart(message: Message, telegram_id: int, name: str) -> None:
+    async with SessionFactory.begin() as db:
+        user = await customer(db, telegram_id, name)
+        cart = await customers.cart_out(db, user)
+        rows = []
+        text = ["Savat:"]
+        for item in cart["items"]:
+            product = await get(db, m.Product, item.product_id)
+            text.append(f"{product.name} {item.size}: {item.quantity} dona")
+            rows.append([("−", "qty:"+item.id+":-1"), ("+", "qty:"+item.id+":1"), ("Tahrir", "edit:"+item.id), ("O‘chirish", "remove:"+item.id)])
+        if rows:
+            rows.append([("Buyurtma berish", "checkout")])
+        else:
+            text.append("Savat bo‘sh")
+    await message.answer("\n".join(text)+"\nPromokod: /promo KOD\nBonus sarflash: /bonus SUMMA", reply_markup=inline(rows))
+
+
+async def payment_choices(message: Message, state: FSMContext) -> None:
+    async with SessionFactory() as db:
+        settings = (await db.scalars(select(m.PaymentSetting).where(m.PaymentSetting.active.is_(True), m.PaymentSetting.method != "CASH"))).all()
+    rows = [[("Naqd pul", "pay:CASH")]]
+    rows += [[("Kartaga o‘tkazma" if p.method == "CARD_TRANSFER" else "QR o‘tkazma", "pay:"+p.method)] for p in settings]
+    await state.set_state(None)
+    await message.answer("To‘lov usulini tanlang. O‘tkazmalarni operator qo‘lda tekshiradi.", reply_markup=inline(rows))
+
+
+async def checkout_body(db, user, data: dict[str, Any]) -> s.Checkout:
+    cart = await customers.cart_out(db, user)
+    return s.Checkout(branch_id=data["branch_id"], fulfillment=data["fulfillment"], payment_method=data["payment_method"], address=data.get("address"), promo_code=data.get("promo_code"), bonus_spend=data.get("bonus_spend", 0), items=[s.CartItemIn.model_validate(i) for i in cart["items"]], notes=data.get("notes", ""), expected_total=data.get("expected_total"))
+
+
+async def show_orders(message: Message, telegram_id: int, name: str, page: int = 0) -> None:
+    async with SessionFactory.begin() as db:
+        user = await customer(db, telegram_id, name)
+        entities = (await db.scalars(orders.visible_orders(user).order_by(m.Order.created_at.desc()).offset(page*10).limit(11))).all()
+        texts, rows = [], []
+        for entity in entities[:10]:
+            texts.append(f"{entity.number}: {entity.status} — {entity.total} UZS")
+            payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == entity.id))
+            if payment and payment.method != "CASH" and payment.status in {"UNPAID", "REJECTED"} and entity.status not in {"CANCELLED", "COMPLETED"}:
+                rows.append([("To‘lov / chek: "+entity.number, "receipt:"+payment.id)])
+            if entity.status == "NEW":
+                rows.append([("Bekor: "+entity.number, "cancel:"+entity.id)])
+            if entity.status == "COMPLETED":
+                rows.append([("Baho: "+entity.number, "review:"+entity.id)])
+            rows.append([("Takrorlash: "+entity.number, "repeat:"+entity.id)])
+        if len(entities) > 10:
+            rows.append([("Keyingi", "orderpage:"+str(page+1))])
+    await message.answer("\n".join(texts) or "Buyurtmalar yo‘q", reply_markup=inline(rows))
+
+
+@router.message()
+async def on_message(message: Message, state: FSMContext, bot: Bot) -> None:
+    if message.from_user is None or message.chat.type != "private":
+        return
+    sender = message.from_user
+    text = (message.text or "").strip()
+    try:
+        data = await state.get_data()
+        current = await state.get_state()
+        if text in {"Bekor qilish", "Orqaga", "Bosh menyu", "/cancel"}:
+            await state.clear()
+            await message.answer("Bosh menyu", reply_markup=MENU)
+        elif text.startswith("/start"):
+            referral = text.split("ref_", 1)[1] if "ref_" in text else None
+            async with SessionFactory.begin() as db:
+                await customer(db, sender.id, sender.full_name, referral)
+            await state.clear()
+            await message.answer("COFFEEUP ga xush kelibsiz", reply_markup=MENU)
+        elif message.contact:
+            require(message.contact.user_id == sender.id, "OWN_CONTACT_REQUIRED", "O‘z telefon raqamingizni yuboring")
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                user.phone = "+" + message.contact.phone_number.lstrip("+")
+                user.version += 1
+            await message.answer("Telefon saqlandi. Savatdan buyurtmani davom ettiring.", reply_markup=MENU)
+        elif message.photo or message.document:
+            require(current == "receipt" and bool(data.get("payment_id")), "SELECT_PAYMENT", "Buyurtmalarim bo‘limida chek yuborishni tanlang")
+            media = message.photo[-1] if message.photo else message.document
+            assert media is not None
+            require(media.file_size is not None and media.file_size <= files.MAX_BYTES, "UPLOAD_TOO_LARGE", "Fayl 8 MiB dan katta")
+            buf = io.BytesIO()
+            await bot.download(media.file_id, destination=buf)
+            buf.seek(0)
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                await payments.upload(db, user, data["payment_id"], UploadFile(buf, filename="telegram-upload"))
+            await state.set_state(None)
+            await message.answer("Chek operator tekshiruviga yuborildi. To‘lov hali tasdiqlanmadi.", reply_markup=MENU)
+        elif current == "address" and (message.location or text):
+            if message.location:
+                address = s.AddressIn(latitude=message.location.latitude, longitude=message.location.longitude, label="Telegram GPS")
+            else:
+                parts = [p.strip() for p in text.split("|", 4)] + [""]*5
+                address = s.AddressIn(address=parts[0], landmark=parts[1], entrance=parts[2], apartment=parts[3], instructions=parts[4])
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                await customers.execute("addresses", "create", db, user, body=address)
+            await state.update_data(address=address.model_dump())
+            await payment_choices(message, state)
+        elif current == "support" and text:
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                await customers.execute("support", "create", db, user, body=s.SupportIn(text=text))
+            await state.set_state(None)
+            await message.answer("Murojaat qabul qilindi", reply_markup=MENU)
+        elif current == "cancel" and text:
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                await orders.transition(db, user, data["order_id"], "cancel", s.Action(version=data["order_version"], reason=text))
+            await state.set_state(None)
+            await message.answer("Buyurtma bekor qilindi", reply_markup=MENU)
+        elif current == "review" and text:
+            parts = text.split(" ", 1)
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                await customers.execute("reviews", "create", db, user, body=s.ReviewIn(order_id=data["order_id"], rating=int(parts[0]), text=parts[1] if len(parts)>1 else ""))
+            await state.set_state(None)
+            await message.answer("Bahongiz qabul qilindi", reply_markup=MENU)
+        elif text in {"Kofe buyurtma qilish", "/menu"}:
+            await show_branches(message)
+        elif text in {"Mening savatim", "/cart"}:
+            await show_cart(message, sender.id, sender.full_name)
+        elif text in {"Buyurtmalarim", "/orders"}:
+            await show_orders(message, sender.id, sender.full_name)
+        elif text in {"Yordam", "Operator bilan aloqa", "/support"}:
+            await state.set_state("support")
+            await message.answer("Savolingizni yozing")
+        elif text.startswith("/promo "):
+            code = text.split(maxsplit=1)[1].upper()
+            require(len(code) <= 40, "INVALID_PROMO", "Promokod juda uzun")
+            await state.update_data(promo_code=code)
+            await message.answer("Promokod yakuniy hisobda tekshiriladi")
+        elif text.startswith("/bonus "):
+            amount = int(text.split(maxsplit=1)[1])
+            require(0 <= amount <= 1_000_000_000, "INVALID_BONUS", "Bonus summasi noto‘g‘ri")
+            await state.update_data(bonus_spend=amount)
+            await message.answer("Bonus yakuniy hisobda tekshiriladi")
+        elif text in {"Sevimlilar", "/favorites"}:
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                favorites = await customers.execute("favorites", "list", db, user)
+            await message.answer("Sevimli mahsulotlar" if favorites else "Sevimlilar bo‘sh", reply_markup=inline([[(item["name"], "product:"+item["id"])] for item in favorites]))
+        elif text in {"Aksiyalar", "/promotions"}:
+            async with SessionFactory() as db:
+                promos = (await db.scalars(select(m.Promo).where(m.Promo.active.is_(True), m.Promo.expires_at > m.now(), m.Promo.uses < m.Promo.usage_limit).order_by(m.Promo.expires_at).limit(30))).all()
+                reply = "\n".join(f"{p.code}: {p.value}{'%' if p.kind == 'PERCENT' else ' UZS'}; minimum {p.minimum_order} UZS" for p in promos)
+            await message.answer(reply or "Hozir faol aksiya yo‘q")
+        elif text in {"Filiallar", "/branches"}:
+            async with SessionFactory() as db:
+                branches = (await db.scalars(select(m.Branch).where(m.Branch.active.is_(True)).order_by(m.Branch.name))).all()
+                reply = "\n\n".join(f"{b.name}\n{b.address}\n{b.opens_at}–{b.closes_at}\nhttps://www.google.com/maps/search/?api=1&query={b.latitude},{b.longitude}\nhttps://yandex.com/maps/?pt={b.longitude},{b.latitude}&z=16" for b in branches)
+            await message.answer(reply[:4000] or "Faol filial yo‘q")
+        elif text.startswith("/name "):
+            name = text.split(maxsplit=1)[1].strip()
+            require(1 <= len(name) <= 120, "INVALID_NAME", "Ism 1–120 belgidan iborat bo‘lsin")
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                user.name = name
+                user.version += 1
+            await message.answer("Ism saqlandi")
+        elif text in {"Profil va bonus", "Profil va bonuslar", "Profilim", "Bonuslarim", "/profile"}:
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                me = await bot.get_me()
+                reply = f"Ism: {user.name}\nTelefon: {user.phone or 'Ulashilmagan'}\nBonus: {user.bonus_balance} UZS\nTaklif: https://t.me/{me.username}?start=ref_{user.id}\nIsmni o‘zgartirish: /name Ismingiz"
+                subscribed = user.marketing_consent
+            await message.answer(reply, reply_markup=inline([[('Reklamani o‘chirish' if subscribed else 'Reklamaga rozilik berish', 'consent:0' if subscribed else 'consent:1')]]))
+        else:
+            await message.answer("Menyudan tanlang", reply_markup=MENU)
+    except (DomainError, ValidationError, IntegrityError, ValueError, KeyError) as exc:
+        await message.answer(exc.message if isinstance(exc, DomainError) else "Ma’lumotni tekshiring yoki /start orqali qayta boshlang")
+
+
+@router.callback_query()
+async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None:
+    if not isinstance(query.message, Message) or query.message.chat.type != "private":
+        await query.answer()
+        return
+    await query.answer()
+    message, sender = query.message, query.from_user
+    raw = query.data or ""
+    action, _, value = raw.partition(":")
+    try:
+        data = await state.get_data()
+        if action == "branch":
+            async with SessionFactory() as db:
+                branch = await get(db, m.Branch, value)
+                require(branch.active, "BRANCH_CLOSED", "Filial faol emas")
+            await state.update_data(branch_id=value)
+            await show_products(message)
+        elif action in {"categories", "category", "page"}:
+            page = 0
+            if action == "page":
+                value, page_text = value.rsplit(":", 1)
+                page = max(0, int(page_text))
+            await show_products(message, value if action != "categories" else None, page)
+        elif action in {"product", "edit"}:
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                edit = None
+                if action == "edit":
+                    edit = await get(db, m.CartItem, value)
+                    cart = await customers.cart(db, user)
+                    require(edit.cart_id == cart.id, "FORBIDDEN", "Ruxsat yo‘q", 403)
+                    value = edit.product_id
+                product = await get(db, m.Product, value)
+                require(product.active, "UNAVAILABLE", "Mahsulot faol emas")
+                variants = (await db.scalars(select(m.Variant).where(m.Variant.product_id == value).order_by(m.Variant.price))).all()
+                rows = [[(f"{v.size} — {v.price} UZS", "size:"+v.size)] for v in variants]
+                patch: dict[str, Any] = {"product_id": value, "option_ids": [], "edit_item": edit.id if edit else None, "edit_version": edit.version if edit else None, "quantity": edit.quantity if edit else 1}
+                title = product.name+"\n"+product.description
+                image_path = product.image_path
+                rows.append([("Sevimliga qo‘shish / olish", "fav:"+product.id)])
+            await state.update_data(**patch)
+            if image_path:
+                await message.answer_photo(FSInputFile(files.resolve(image_path)))
+            await message.answer(title, reply_markup=inline(rows))
+        elif action == "fav":
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                exists = await db.get(m.Favorite, (user.id, value))
+                await customers.execute("favorites", "remove" if exists else "add", db, user, id=value)
+            await message.answer("Sevimlilar yangilandi")
+        elif action in {"size", "temp", "sugar", "option", "add"}:
+            require(bool(data.get("product_id")), "SELECTION_EXPIRED", "Mahsulotni qayta tanlang")
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                product = await get(db, m.Product, data["product_id"])
+                if action == "size":
+                    await state.update_data(size=value)
+                    rows = [[("Issiq" if t == "HOT" else "Sovuq", "temp:"+t)] for t in product.temperatures]
+                    text = "Haroratni tanlang"
+                elif action == "temp":
+                    await state.update_data(temperature=value)
+                    rows = [[(str(sugar), "sugar:"+str(sugar))] for sugar in product.sugar_levels]
+                    text = "Shakar darajasini tanlang"
+                elif action in {"sugar", "option"}:
+                    selected = list(data.get("option_ids", []))
+                    if action == "sugar":
+                        await state.update_data(sugar=int(value))
+                    elif value in selected:
+                        selected.remove(value)
+                    else:
+                        selected.append(value)
+                    await state.update_data(option_ids=selected)
+                    options = (await db.scalars(select(m.ProductOption).where(m.ProductOption.active.is_(True)).order_by(m.ProductOption.name))).all()
+                    rows = [[(("✓ " if o.id in selected else "")+f"{o.name} +{o.price}", "option:"+o.id)] for o in options if not o.product_ids or product.id in o.product_ids]
+                    rows.append([("Savatga saqlash", "add")])
+                    text = "Qo‘shimchalarni tanlang"
+                else:
+                    item_data = {key: data[key] for key in ("product_id", "size", "temperature", "sugar", "option_ids", "quantity")}
+                    if data.get("edit_item"):
+                        await customers.execute("cart", "update", db, user, id=data["edit_item"], body=s.CartItemPatch(**item_data, version=data["edit_version"]))
+                    else:
+                        await customers.execute("cart", "add", db, user, body=s.CartItemIn(**item_data))
+                    rows, text = [[("Savat", "cart"), ("Menyu", "categories")]], "Savat saqlandi"
+            if action == "add":
+                await state.update_data(product_id=None, edit_item=None)
+            await message.answer(text, reply_markup=inline(rows))
+        elif action in {"cart", "qty", "remove", "repeat"}:
+            if action != "cart":
+                async with SessionFactory.begin() as db:
+                    user = await customer(db, sender.id, sender.full_name)
+                    if action == "repeat":
+                        await customers.repeat(db, user, value)
+                    else:
+                        identity, _, delta = value.partition(":")
+                        item = await get(db, m.CartItem, identity)
+                        if action == "remove":
+                            await customers.execute("cart", "remove", db, user, id=identity, body=s.Version(version=item.version))
+                        else:
+                            payload = s.CartItemIn.model_validate(item).model_dump()
+                            payload["quantity"] += int(delta)
+                            await customers.execute("cart", "update", db, user, id=identity, body=s.CartItemPatch(**payload, version=item.version))
+            await show_cart(message, sender.id, sender.full_name)
+        elif action == "checkout":
+            require(bool(data.get("branch_id")), "BRANCH_REQUIRED", "Avval kofe buyurtma qilish bo‘limida filialni tanlang")
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                phone = user.phone
+            if not phone:
+                await message.answer("Buyurtma uchun o‘z telefon raqamingizni yuboring", reply_markup=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="Telefonni yuborish", request_contact=True)]], resize_keyboard=True))
+            else:
+                await message.answer("Buyurtmani olish usuli", reply_markup=inline([[('Olib ketish', 'fulfill:PICKUP'), ('Yetkazib berish', 'fulfill:DELIVERY')]]))
+        elif action == "fulfill":
+            require(value in {"PICKUP", "DELIVERY"}, "INVALID_FULFILLMENT", "Tanlov noto‘g‘ri")
+            await state.update_data(fulfillment=value, address=None)
+            if value == "PICKUP":
+                await payment_choices(message, state)
+            else:
+                await state.set_state("address")
+                async with SessionFactory.begin() as db:
+                    user = await customer(db, sender.id, sender.full_name)
+                    saved = (await db.scalars(select(m.Address).where(m.Address.user_id == user.id).order_by(m.Address.created_at.desc()).limit(10))).all()
+                if saved:
+                    await message.answer("Saqlangan manzillar", reply_markup=inline([[(a.label+": "+a.address[:50], "saved:"+a.id)] for a in saved]))
+                await message.answer("GPS yuboring yoki yozing:\nManzil | mo‘ljal | kirish | xonadon | ko‘rsatma", reply_markup=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="GPS yuborish", request_location=True)]], resize_keyboard=True))
+        elif action == "saved":
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                address = await get(db, m.Address, value)
+                require(address.user_id == user.id, "FORBIDDEN", "Ruxsat yo‘q", 403)
+                payload = s.AddressIn.model_validate(address).model_dump()
+            await state.update_data(address=payload)
+            await payment_choices(message, state)
+        elif action == "pay":
+            await state.update_data(payment_method=value, expected_total=None)
+            data = await state.get_data()
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                await orders.finance_lock(db)
+                body = await checkout_body(db, user, data)
+                quote = await orders.price(db, user, body)
+            # Freeze the exact confirmed payload, not a mutable cart reference.
+            await state.update_data(expected_total=quote.total, checkout_payload={**body.model_dump(mode="json"), "expected_total": quote.total}, checkout_key=secrets.token_urlsafe(24))
+            await message.answer(f"Mahsulotlar: {quote.subtotal} UZS\nYetkazish: {quote.delivery_fee} UZS\nChegirma: {quote.discount} UZS\nBonus: {quote.bonus_spent} UZS\nJami: {quote.total} UZS\nNarxlarni tasdiqlang", reply_markup=inline([[('Tasdiqlash', 'confirm')]]))
+        elif action == "confirm":
+            require(bool(data.get("checkout_payload")), "QUOTE_EXPIRED", "Hisobni qayta oling")
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                order = await orders.checkout(db, user, s.Checkout(**data["checkout_payload"]), data["checkout_key"])
+                number, oid = order.number, order.id
+                payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == oid))
+                assert payment is not None
+                pid, transfer = payment.id, payment.method != "CASH"
+            await message.answer("Buyurtma qabul qilindi: "+number, reply_markup=inline([[('To‘lov va chek', 'receipt:'+pid)]] if transfer else [[('Buyurtmalarim', 'orderpage:0')]]))
+        elif action == "receipt":
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                payment = await get(db, m.Payment, value)
+                await payments.access(db, user, payment)
+                require(payment.method != "CASH" and payment.status in {"UNPAID", "REJECTED"}, "INVALID_PAYMENT_STATE", "Chek talab qilinmaydi")
+                destination = payment.destination_snapshot
+                text = f"Aniq summa: {payment.amount} UZS\nQabul qiluvchi: {destination.get('recipient', '')}\nKarta: {destination.get('card_number', '')}\nMustaqil to‘lang, keyin haqiqiy JPEG/PNG yoki PDF chekni yuboring (8 MiB gacha). Operator kelgan mablag‘ni tekshiradi."
+                qr = destination.get("qr_path")
+            await state.update_data(payment_id=value)
+            await state.set_state("receipt")
+            await message.answer(text)
+            if qr:
+                await message.answer_document(FSInputFile(files.resolve(qr)), caption="QR faylini saqlab, bank ilovasida ochishingiz mumkin")
+        elif action in {"cancel", "review"}:
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                order = await get(db, m.Order, value)
+                await orders.access(db, user, order)
+                version = order.version
+            await state.update_data(order_id=value, order_version=version)
+            await state.set_state(action)
+            await message.answer("Bekor qilish sababini yozing" if action == "cancel" else "1–5 baho va izoh yozing. Masalan: 5 Juda yaxshi")
+        elif action == "orderpage":
+            await show_orders(message, sender.id, sender.full_name, max(0, int(value)))
+        elif action == "consent":
+            async with SessionFactory.begin() as db:
+                user = await customer(db, sender.id, sender.full_name)
+                user.marketing_consent = value == "1"
+                user.version += 1
+            await message.answer("Reklama roziligi yangilandi")
+    except (DomainError, ValidationError, IntegrityError, ValueError, KeyError) as exc:
+        await message.answer(exc.message if isinstance(exc, DomainError) else "Tanlovni qayta tekshiring yoki /start orqali boshlang")
