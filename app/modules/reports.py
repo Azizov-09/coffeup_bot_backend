@@ -34,9 +34,19 @@ async def execute(action: str, db: AsyncSession, actor: m.User, **kwargs: Any) -
     selected = stmt.with_only_columns(m.Order.id)
     if action in {"summary", "dashboard"}:
         rows = (await db.execute(select(m.Payment.status, func.count(m.Payment.id), func.coalesce(func.sum(m.Payment.amount), 0)).where(m.Payment.order_id.in_(selected)).group_by(m.Payment.status))).all()
-        result = {"orders": sum(r[1] for r in rows), "collected_revenue": 0, "refunded": 0, "unpaid": 0}
-        for status, _, amount in rows:
+        result: dict[str, Any] = {"orders": sum(r[1] for r in rows), "collected_revenue": 0, "refunded": 0, "unpaid": 0, "paid_orders": 0, "order_status_counts": {status: 0 for status in orders.TRANSITIONS}, "payment_method_revenue": {method: 0 for method in ("CASH", "CARD_TRANSFER", "QR_TRANSFER")}}
+        for status, count, amount in rows:
             result["collected_revenue" if status == "PAID" else "refunded" if status == "REFUNDED" else "unpaid"] += int(amount)
+            if status == "PAID":
+                result["paid_orders"] = count
+        result["average_order_value"] = result["collected_revenue"] // result["paid_orders"] if result["paid_orders"] else 0
+        for status, count in (await db.execute(select(m.Order.status, func.count()).where(m.Order.id.in_(selected)).group_by(m.Order.status))).all():
+            result["order_status_counts"][status] = count
+        for method, amount in (await db.execute(select(m.Payment.method, func.sum(m.Payment.amount)).where(m.Payment.order_id.in_(selected), m.Payment.status == "PAID").group_by(m.Payment.method))).all():
+            result["payment_method_revenue"][method] = int(amount)
+        result["active_customers"] = int(await db.scalar(select(func.count(func.distinct(m.Order.customer_id))).where(m.Order.id.in_(selected), m.Order.status != "CANCELLED")) or 0)
+        discount, bonus, surcharge = (await db.execute(select(func.coalesce(func.sum(m.Order.discount), 0), func.coalesce(func.sum(m.Order.bonus_spent), 0), func.coalesce(func.sum(m.Order.order_surcharge), 0)).join(m.Payment, m.Payment.order_id == m.Order.id).where(m.Order.id.in_(selected), m.Payment.status == "PAID"))).one()
+        result.update(discount_total=int(discount), bonus_spent_total=int(bonus), order_surcharge_total=int(surcharge))
         return result
     paid = select(m.Order).join(m.Payment, m.Payment.order_id == m.Order.id).where(m.Order.id.in_(selected), m.Payment.status == "PAID")
     paid_orders = (await db.scalars(paid.order_by(m.Order.id))).all()
@@ -52,7 +62,8 @@ async def execute(action: str, db: AsyncSession, actor: m.User, **kwargs: Any) -
                 amount = remaining if index == len(items) - 1 else net_products * item.unit_price * item.quantity // order.subtotal
                 remaining -= amount
                 key = item.product_id
-                row = grouped.setdefault(key, {"key": key, "orders": 0, "revenue": 0})
+                row = grouped.setdefault(key, {"key": key, "orders": 0, "revenue": 0, "quantity": 0})
+                row["quantity"] += item.quantity
                 if key not in seen:
                     row["orders"] += 1
                     seen.add(key)

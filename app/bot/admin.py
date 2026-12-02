@@ -33,9 +33,15 @@ def keyboard(rows):
     for row in rows:
         cells = []
         for label, value in row:
-            style = "danger" if value.startswith(("cancel", "reject", "unlink")) else "success" if value.startswith(("accept", "complete", "approve", "confirm-cash", "yes")) else "primary"
+            style = None
+            if value.startswith(("cancel", "reject", "unlink")) or (value.startswith("toggle:") and label == "O‘chirish"):
+                style = "danger"
+            elif value.startswith(("accept", "complete", "approve", "confirm-cash", "yes", "stats:")) or (value.startswith("pref:") and label.startswith("🟢")) or (value.startswith("toggle:") and label == "Faollashtirish"):
+                style = "success"
+            elif value.startswith(("https://", "list:NEW:", "payments:", "receipt:", "payment:", "location:")):
+                style = "primary"
             data = {"text": label, "url" if value.startswith("https://") else "callback_data": value if value.startswith("https://") else "a:"+value}
-            if "style" in InlineKeyboardButton.model_fields:
+            if style and "style" in InlineKeyboardButton.model_fields:
                 data["style"] = style
             cells.append(InlineKeyboardButton(**data))
         buttons.append(cells)
@@ -69,7 +75,7 @@ async def dashboard(db, actor):
     pending = await db.scalar(select(func.count()).select_from(m.Payment).where(m.Payment.status == "PENDING_VERIFICATION"))
     completed = await db.scalar(reports.date_filters(select(func.count()).select_from(m.Order).where(m.Order.status == "COMPLETED"), m.Order, today, today))
     text = f"<b>☕ COFFEEUP | ADMIN</b>\n\nAssalomu alaykum, {escape(actor.name)}!\n\n<b>📊 Bugungi ko‘rsatkichlar</b>\n💰 Tushum: <b>{money(summary['collected_revenue'])}</b>\n📦 Buyurtmalar: {summary['orders']} ta\n🔔 Yangi: {new} ta\n🧾 Tekshirilmagan to‘lovlar: {pending} ta\n✅ Yakunlangan: {completed} ta"
-    rows = [[(f"🔔 Yangi buyurtmalar ({new})", "list:NEW:0")], [("📦 Faol buyurtmalar", "list:ACTIVE:0"), (f"🧾 To‘lovlar ({pending})", "payments:0")], [("☕ Mahsulotlar", "products:0"), ("👥 Mijozlar", "customers:0")], [("📊 Statistika", "stats:today"), ("✅ Yakunlangan", "list:COMPLETED:0")], [("💬 Murojaatlar", "support:0"), ("⚙️ Sozlamalar", "settings")], [("🔄 Yangilash", "home")]]
+    rows = [[(f"🔔 Yangi buyurtmalar ({new})", "list:NEW:0")], [("📦 Faol buyurtmalar", "list:ACTIVE:0"), (f"🧾 To‘lovlar ({pending})", "payments:0")], [("☕ Mahsulotlar", "products:0"), ("👥 Mijozlar", "customers:0")], [("📊 Statistika", "stats:today"), ("✅ Yakunlangan", "list:COMPLETED:0")], [("💬 Murojaatlar", "support:0"), ("⚙️ Sozlamalar", "settings")], [("📢 Xabarnomalar", "notifications")], [("🔄 Yangilash", "home")]]
     url = settings().public_frontend_url
     parsed = urlparse(url)
     if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
@@ -77,14 +83,15 @@ async def dashboard(db, actor):
     return text, rows
 
 
-async def order_card(db, actor, identity):
+async def order_card(db, actor, identity, *, new_order=False):
     order = await get(db, m.Order, identity)
     await orders.access(db, actor, order)
     customer = await get(db, m.User, order.customer_id)
     branch = await get(db, m.Branch, order.branch_id)
     payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == order.id))
     items = (await db.scalars(select(m.OrderItem).where(m.OrderItem.order_id == order.id).order_by(m.OrderItem.id))).all()
-    lines = [f"<b>📦 {escape(order.number)}</b> · {STATUSES[order.status]}", order.created_at.astimezone(TZ).strftime("%d.%m.%Y %H:%M"), f"\n👤 {escape(customer.name)} · {escape(customer.phone or 'Telefon yo‘q')}", f"🏪 {escape(branch.name)}", "\n<b>🛍 Buyurtma tarkibi</b>"]
+    heading = "🔔 YANGI BUYURTMA " if new_order else "📦 "
+    lines = [f"<b>{heading}{escape(order.number)}</b> · {STATUSES[order.status]}", order.created_at.astimezone(TZ).strftime("%d.%m.%Y %H:%M"), f"\n👤 {escape(customer.name)} · {escape(customer.phone or 'Telefon yo‘q')}", f"🏪 {escape(branch.name)}", "\n<b>🛍 Buyurtma tarkibi</b>"]
     for item in items:
         snap = item.snapshot
         options = ", ".join(escape(o['name']) for o in snap.get('options', []))
@@ -122,12 +129,24 @@ async def payment_card(db, actor, identity):
     payment = await get(db, m.Payment, identity)
     order = await payments.access(db, actor, payment)
     receipt = await db.scalar(select(m.Receipt).where(m.Receipt.payment_id == payment.id).order_by(m.Receipt.created_at.desc()).limit(1))
-    text = f"<b>🧾 TO‘LOVNI TEKSHIRISH</b>\n\n📦 {escape(order.number)}\n💳 {payment.method} · {payment.status}\n💰 Kutilayotgan summa: <b>{money(payment.amount)}</b>\n\nPul haqiqatan hisobga kelganini tekshiring."
+    customer = await get(db, m.User, order.customer_id)
+    text = f"<b>🧾 TO‘LOVNI TEKSHIRISH</b>\n\n📦 {escape(order.number)}\n👤 {escape(customer.name)}\n💳 {payment.method} · {payment.status}\n💰 Kutilayotgan summa: <b>{money(payment.amount)}</b>\n\nPul haqiqatan hisobga kelganini tekshiring."
     rows = []
     if receipt:
-        text += f"\nChek vaqti: {receipt.created_at.astimezone(TZ):%d.%m.%Y %H:%M}\nOCR: {escape(str(receipt.ocr))[:800]}"
+        text += f"\nChek vaqti: {receipt.created_at.astimezone(TZ):%d.%m.%Y %H:%M}"
+        ocr = receipt.ocr
+        if ocr.get("status") == "EXTRACTED":
+            amount = ocr.get("amount")
+            text += f"\nChekdagi summa: {money(amount) if isinstance(amount, int) else 'Aniqlanmadi'}\nIshonchlilik: {escape(str(ocr.get('confidence', '—')))}%"
+            if ocr.get("date"):
+                text += "\nChek sanasi: " + escape(str(ocr["date"]))
+        else:
+            text += "\nChekni avtomatik o‘qish mavjud emas; qo‘lda tekshiring."
+        warnings = {"AMOUNT_MISMATCH": "⚠️ Chekdagi summa buyurtmaga mos emas", "DUPLICATE_REFERENCE": "⚠️ Chek raqami avval ishlatilgan", "LOW_CONFIDENCE": "⚠️ Chek matni ishonchli o‘qilmadi", "AMOUNT_NOT_FOUND": "⚠️ Chekdagi summa aniqlanmadi", "FRACTIONAL_AMOUNT": "⚠️ Chekdagi summa kasr qismini tekshiring"}
+        for warning in ocr.get("warnings", []):
+            text += "\n" + warnings.get(warning, "⚠️ " + escape(str(warning)))
         rows.append([("🧾 Chekni ochish", "receipt:"+receipt.id)])
-    if payment.status == "PENDING_VERIFICATION":
+    if payment.status == "PENDING_VERIFICATION" and order.status not in {"CANCELLED", "COMPLETED"}:
         rows.append([("✅ Tasdiqlash", f"approve:{payment.id}:{payment.version}"), ("❌ Rad etish", f"reject:{payment.id}:{payment.version}")])
     if payment.method == "CASH" and payment.status == "UNPAID" and order.status not in {"CANCELLED", "COMPLETED"}:
         rows.append([("✅ Naqd olindi", f"confirm-cash:{payment.id}:{payment.version}")])
@@ -175,6 +194,7 @@ async def on_message(message: Message, state: FSMContext, bot):
                 await state.set_state("admin_confirm")
                 result = (f"Narxni {money(int(text))} qilishni tasdiqlang", [[("✅ Tasdiqlash", "yes")]]+HOME)
             elif current == "admin_search":
+                await state.set_state(None)
                 await state.update_data(customer_search=text[:120])
                 result = await customer_list(db, actor, 0, text[:120])
             elif current == "admin_reply":
@@ -304,19 +324,35 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                 else:
                     require(False, "INVALID_ACTION", "Amal mavjud emas")
                 await state.clear()
-            elif action == "products":
+            elif action == "categories":
                 page = int(parts[1])
-                entities = (await db.scalars(select(m.Product).order_by(m.Product.name, m.Product.id).offset(page*8).limit(9))).all()
+                entities = (await db.scalars(select(m.Category).order_by(m.Category.sort_order, m.Category.id).offset(page*8).limit(9))).all()
+                rows = [[(("☕ " if p.active else "⚪ ")+p.name, "category:"+p.id+":0")] for p in entities[:8]]
+                if page:
+                    rows.append([("⬅️ Oldingi", f"categories:{page-1}")])
+                if len(entities) > 8:
+                    rows.append([("➡️ Keyingi", f"categories:{page+1}")])
+                result = ("<b>☕ Kategoriyalar</b>", rows+HOME)
+            elif action in {"products", "category"}:
+                page = int(parts[1] if action == "products" else parts[2])
+                category = await get(db, m.Category, parts[1]) if action == "category" else None
+                stmt = select(m.Product)
+                if category:
+                    stmt = stmt.where(m.Product.category_id == category.id)
+                entities = (await db.scalars(stmt.order_by(m.Product.name, m.Product.id).offset(page*8).limit(9))).all()
+                prefix = "category:"+category.id if category else "products"
                 rows = [[(("🟢 " if p.active else "⚪ ")+p.name, "product:"+p.id)] for p in entities[:8]]
                 if page:
-                    rows.append([("⬅️ Oldingi", f"products:{page-1}")])
+                    rows.append([("⬅️ Oldingi", f"{prefix}:{page-1}")])
                 if len(entities) > 8:
-                    rows.append([("➡️ Keyingi", f"products:{page+1}")])
-                result = ("<b>☕ Mahsulotlar</b>", rows+HOME)
+                    rows.append([("➡️ Keyingi", f"{prefix}:{page+1}")])
+                rows += [[("📋 Kategoriyalar", "categories:0")]]
+                result = ("<b>☕ "+escape(category.name if category else "Mahsulotlar")+"</b>"+("\nMahsulot yo‘q" if not entities else ""), rows+HOME)
             elif action == "product":
                 product = await get(db, m.Product, parts[1])
                 payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
-                text = f"<b>☕ {escape(product.name)}</b>\n{escape(product.description)}\n{'Faol' if product.active else 'Qoralama / o‘chirilgan'}\nTa’mlar: {escape(', '.join(product.flavors))}"
+                category = await get(db, m.Category, product.category_id)
+                text = f"<b>☕ {escape(product.name)}</b>\n📋 {escape(category.name)}\n{escape(product.description)}\n{'Faol' if product.active else 'Qoralama / o‘chirilgan'}\nTa’mlar: {escape(', '.join(product.flavors))}\nHarorat: {escape(', '.join(product.temperatures))}"
                 rows = []
                 for variant in payload['variants']:
                     size, price = variant['size'], variant['price']
@@ -324,7 +360,9 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                 if not payload['variants']:
                     text += "\nNarx tasdiqlanmagan"
                     rows.append([("Narx belgilash", f"price:{product.id}:U:{product.version}")])
-                rows += [[("O‘chirish" if product.active else "Faollashtirish", f"toggle:{product.id}:{product.version}")], [("📷 Rasmni almashtirish", f"photo:{product.id}:{product.version}")]]+HOME
+                if product.active or payload['variants']:
+                    rows.append([("O‘chirish" if product.active else "Faollashtirish", f"toggle:{product.id}:{product.version}")])
+                rows += [[("📷 Rasmni almashtirish", f"photo:{product.id}:{product.version}")]]+HOME
                 if product.image_path:
                     await message.answer_photo(FSInputFile(files.resolve(product.image_path)), caption=escape(product.name), parse_mode="HTML")
                 result = (text, rows)
@@ -332,6 +370,7 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                 product = await get(db, m.Product, parts[1])
                 if action == "toggle":
                     payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
+                    require(product.active or bool(payload["variants"]), "UNPRICED_PRODUCT", "Avval mahsulot narxini tasdiqlang")
                     body = s.ProductPatch(**{k: payload[k] for k in s.ProductIn.model_fields if k != "active"}, active=not product.active, version=int(parts[2]))
                     await catalog.execute("products", "update", db, actor, id=product.id, body=body)
                     result = ("✅ Mahsulot holati yangilandi", HOME)
@@ -388,17 +427,16 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                 end = start if period == "yesterday" else today
                 summary = await reports.execute("summary", db, actor, date_from=start, date_to=end)
                 products = await reports.execute("products", db, actor, date_from=start, date_to=end)
-                text = f"<b>📊 COFFEEUP | HISOBOT</b>\n{start:%d.%m.%Y} – {end:%d.%m.%Y}\n\nTushum: {money(summary['collected_revenue'])}\nQaytarilgan: {money(summary['refunded'])}\nTasdiqlanmagan: {money(summary['unpaid'])}\nBuyurtmalar: {summary['orders']}\n\n<b>Ko‘p sotilgan mahsulotlar</b>"
-                for row in sorted(products, key=lambda p: p['orders'], reverse=True)[:5]:
+                text = f"<b>📊 COFFEEUP | HISOBOT</b>\n{start:%d.%m.%Y} – {end:%d.%m.%Y}\n\nTushum: {money(summary['collected_revenue'])}\nQaytarilgan: {money(summary['refunded'])}\nTasdiqlanmagan: {money(summary['unpaid'])}\nO‘rtacha to‘langan buyurtma: {money(summary['average_order_value'])}\nChegirmalar: {money(summary['discount_total'])}\nSarflangan bonuslar: {money(summary['bonus_spent_total'])}\n\nBuyurtmalar: {summary['orders']}\nFaol mijozlar: {summary['active_customers']}\n\n<b>Ko‘p sotilgan mahsulotlar</b>"
+                for row in sorted(products, key=lambda p: (-p['quantity'], p['key']))[:5]:
                     product = await get(db, m.Product, row['key'])
-                    text += f"\n{escape(product.name)}: {row['orders']} buyurtma"
-                selected = reports.date_filters(select(m.Order.id), m.Order, start, end)
-                for status, count in (await db.execute(select(m.Order.status, func.count()).where(m.Order.id.in_(selected)).group_by(m.Order.status))).all():
+                    text += f"\n{escape(product.name)}: {row['quantity']} ta · {row['orders']} buyurtma"
+                for status, count in summary['order_status_counts'].items():
                     text += f"\n{STATUSES[status]}: {count}"
-                for method, amount in (await db.execute(select(m.Payment.method, func.sum(m.Payment.amount)).where(m.Payment.order_id.in_(selected), m.Payment.status == 'PAID').group_by(m.Payment.method))).all():
-                    text += f"\n{method}: {money(int(amount))}"
+                for method, label in (("CASH", "💵 Naqd"), ("CARD_TRANSFER", "💳 Karta"), ("QR_TRANSFER", "📱 QR")):
+                    text += f"\n{label}: {money(summary['payment_method_revenue'][method])}"
                 result = (text, [[("Bugun", "stats:today"), ("Kecha", "stats:yesterday")], [("Haftalik", "stats:week"), ("Oylik", "stats:month")]]+HOME)
-            elif action in {"settings", "pref"}:
+            elif action in {"settings", "notifications", "pref"}:
                 pref = await telegram_admin.preferences(db, actor)
                 if action == "pref":
                     require(parts[1] in {"new_orders", "receipts", "support", "completed"}, "INVALID_SETTING", "Sozlama mavjud emas")

@@ -448,12 +448,21 @@ class Summary(Schema):
     collected_revenue: int
     refunded: int
     unpaid: int
+    paid_orders: int = 0
+    average_order_value: int = 0
+    active_customers: int = 0
+    discount_total: int = 0
+    bonus_spent_total: int = 0
+    order_surcharge_total: int = 0
+    order_status_counts: dict[str, int] = Field(default_factory=dict)
+    payment_method_revenue: dict[str, int] = Field(default_factory=dict)
 
 
 class Metric(Schema):
     key: str
     orders: int
     revenue: int
+    quantity: int | None = None
 
 
 class NearbyBranch(Schema):

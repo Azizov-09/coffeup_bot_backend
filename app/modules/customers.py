@@ -100,7 +100,7 @@ async def execute(resource: str, action: str, db: AsyncSession, actor: m.User, i
         for administrator in (await db.scalars(select(m.User).where(m.User.role == "ADMIN", m.User.active.is_(True), m.User.telegram_id.is_not(None)))).all():
             pref = await db.get(m.AdminPreference, administrator.id)
             if pref is None or pref.support:
-                db.add(m.Notification(user_id=administrator.id, required_role="ADMIN", text="Yangi murojaat. /admin orqali oching.\n"+body.text[:1000]))
+                await db.execute(insert(m.Notification).values(user_id=administrator.id, required_role="ADMIN", event="SUPPORT", event_key=f"support:{support.id}:{administrator.id}", text="Yangi murojaat. /admin orqali oching.\n"+body.text[:1000]).on_conflict_do_nothing(index_elements=["event_key"]))
         return support
     raise ValueError(resource)
 

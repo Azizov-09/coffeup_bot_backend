@@ -5,9 +5,10 @@ from datetime import timedelta
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
+from aiogram.types import FSInputFile
 from sqlalchemy import select
 
-from app.bot.ui import html_pages, send_styled
+from app.bot.ui import html_pages, money, send_styled
 from app.core.errors import DomainError
 from app.db import models as m
 from app.db.session import SessionFactory
@@ -25,14 +26,14 @@ async def deliver_one(bot: Bot, factory=SessionFactory) -> bool:
             return True
         job.attempts += 1
         try:
-            if job.required_role == "ADMIN" and job.text.startswith("Yangi murojaat."):
+            if job.required_role == "ADMIN" and (job.event == "SUPPORT" or job.text.startswith("Yangi murojaat.")):
                 from app.modules import telegram_admin
                 if not (await telegram_admin.preferences(db, user)).support:
                     job.sent_at, job.last_error = m.now(), "SKIPPED_PREFERENCE"
                     return True
             if job.order_id:
                 from app.bot.admin import keyboard, order_card
-                from app.modules import orders, telegram_admin
+                from app.modules import files, orders, telegram_admin
                 order = await db.get(m.Order, job.order_id)
                 if order is None or (user.role == "CUSTOMER" and order.customer_id != user.id) or user.role not in {"CUSTOMER", "ADMIN", "OPERATOR", "BARISTA"}:
                     job.sent_at, job.last_error = m.now(), "SKIPPED_RECIPIENT"
@@ -44,20 +45,26 @@ async def deliver_one(bot: Bot, factory=SessionFactory) -> bool:
                     return True
                 if user.role == "ADMIN":
                     pref = await telegram_admin.preferences(db, user)
-                    enabled = pref.new_orders if job.text.endswith(": NEW") else pref.completed if job.text.endswith(": COMPLETED") else pref.receipts if "Chek" in job.text else True
+                    event = job.event or orders.notification_event(job.text.rsplit(": ", 1)[-1])
+                    enabled = pref.new_orders if event == "NEW" else pref.completed if event == "COMPLETED" else pref.receipts if event == "RECEIPT" else True
                     if not enabled:
                         job.sent_at, job.last_error = m.now(), "SKIPPED_PREFERENCE"
                         return True
-                    text, rows = await order_card(db, user, order.id)
+                    text, rows = await order_card(db, user, order.id, new_order=event == "NEW" and order.status == "NEW")
                     text = html_pages(text)[0]
-                    previous = await db.scalar(select(m.Notification).where(m.Notification.user_id == user.id, m.Notification.order_id == order.id, m.Notification.telegram_message_id.is_not(None), m.Notification.sent_at.is_not(None)).order_by(m.Notification.sent_at.desc()).limit(1))
-                    if previous:
+                    rows.insert(0, [("📦 Buyurtma tafsilotlari", "order:"+order.id)])
+                    if job.telegram_chat_id != user.telegram_id:
+                        job.telegram_message_id = job.telegram_location_message_id = job.telegram_receipt_message_id = None
+                    previous = await db.scalar(select(m.Notification).where(m.Notification.user_id == user.id, m.Notification.order_id == order.id, m.Notification.telegram_chat_id == user.telegram_id, m.Notification.telegram_message_id.is_not(None)).order_by(m.Notification.created_at.desc(), m.Notification.id).limit(1))
+                    message_id = job.telegram_message_id or (previous.telegram_message_id if previous else None)
+                    job.telegram_chat_id = user.telegram_id
+                    if message_id:
                         try:
-                            await send_styled(bot.edit_message_text, chat_id=user.telegram_id, message_id=previous.telegram_message_id, text=text, parse_mode="HTML", reply_markup=keyboard(rows))
-                            job.telegram_message_id = previous.telegram_message_id
+                            await send_styled(bot.edit_message_text, chat_id=user.telegram_id, message_id=message_id, text=text, parse_mode="HTML", reply_markup=keyboard(rows))
+                            job.telegram_message_id = message_id
                         except TelegramBadRequest as exc:
                             if "message is not modified" in str(exc).lower():
-                                job.telegram_message_id = previous.telegram_message_id
+                                job.telegram_message_id = message_id
                             elif "not found" in str(exc).lower() or "can't be edited" in str(exc).lower():
                                 sent = await send_styled(bot.send_message, user.telegram_id, text, parse_mode="HTML", reply_markup=keyboard(rows))
                                 job.telegram_message_id = sent.message_id
@@ -66,6 +73,17 @@ async def deliver_one(bot: Bot, factory=SessionFactory) -> bool:
                     else:
                         sent = await send_styled(bot.send_message, user.telegram_id, text, parse_mode="HTML", reply_markup=keyboard(rows))
                         job.telegram_message_id = sent.message_id
+                    address = order.address_snapshot or {}
+                    if event == "NEW" and not job.telegram_location_message_id and address.get("latitude") is not None and address.get("longitude") is not None:
+                        location = await bot.send_location(user.telegram_id, latitude=address["latitude"], longitude=address["longitude"])
+                        job.telegram_location_message_id = location.message_id
+                    if event == "RECEIPT" and not job.telegram_receipt_message_id:
+                        payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == order.id))
+                        receipt = await db.get(m.Receipt, job.receipt_id) if job.receipt_id else await db.scalar(select(m.Receipt).where(m.Receipt.payment_id == payment.id).order_by(m.Receipt.created_at.desc()).limit(1)) if payment else None
+                        if receipt and payment and receipt.payment_id == payment.id:
+                            send = bot.send_photo if receipt.content_type.startswith("image/") else bot.send_document
+                            delivered = await send(user.telegram_id, FSInputFile(files.resolve(receipt.path)), caption=f"🧾 {order.number} · {money(payment.amount)}")
+                            job.telegram_receipt_message_id = delivered.message_id
                 else:
                     await bot.send_message(user.telegram_id, job.text)
             else:

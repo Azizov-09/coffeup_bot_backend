@@ -42,8 +42,8 @@ async def upload(db: AsyncSession, actor: m.User, identity: str, file: UploadFil
     payment.version += 1
     payment.reason = ""
     audit(db, actor, "RECEIPT_UPLOADED", payment)
-    await orders.notify(db, order, "Chek tekshiruvga yuborildi")
     await db.flush()
+    await orders.notify(db, order, "Chek tekshiruvga yuborildi", receipt_id=receipt.id)
     return receipt
 
 

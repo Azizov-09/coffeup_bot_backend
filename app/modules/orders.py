@@ -7,6 +7,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, text
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import require
@@ -122,13 +123,25 @@ async def price(db: AsyncSession, customer: m.User, data: s.Checkout) -> s.Quote
     return s.Quote(order_surcharge=order_surcharge, items=lines, subtotal=subtotal, delivery_fee=delivery_fee, discount=discount, bonus_spent=data.bonus_spend, total=total, straight_line_km=round(km, 2) if km is not None else None)
 
 
-async def notify(db: AsyncSession, order: m.Order, message: str) -> None:
+def notification_event(message: str) -> str:
+    if message == "Chek tekshiruvga yuborildi":
+        return "RECEIPT"
+    if message.startswith("To‘lov: "):
+        return "PAYMENT_" + message.split(": ", 1)[1]
+    return message
+
+
+async def notify(db: AsyncSession, order: m.Order, message: str, *, receipt_id: str | None = None) -> None:
     if db.info.get("suppress_notifications"):
         return
     targets = {order.customer_id}
     targets.update((await db.scalars(select(m.User.id).where(m.User.active.is_(True), ((m.User.role == "ADMIN") | (m.User.role.in_(["OPERATOR", "BARISTA"]) & m.User.id.in_(select(m.Assignment.user_id).where(m.Assignment.branch_id == order.branch_id))))))).all())
-    for target in targets:
-        db.add(m.Notification(user_id=target, order_id=order.id, text=f"Buyurtma {order.number}: {message}"))
+    event = notification_event(message)
+    payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == order.id))
+    occurrence = receipt_id or str(payment.version if event.startswith("PAYMENT_") and payment else order.version)
+    recipients = (await db.scalars(select(m.User).where(m.User.id.in_(targets)))).all()
+    for target in recipients:
+        await db.execute(insert(m.Notification).values(user_id=target.id, required_role=target.role, order_id=order.id, receipt_id=receipt_id, event=event, event_key=f"{order.id}:{event}:{occurrence}:{target.id}", text=f"Buyurtma {order.number}: {message}").on_conflict_do_nothing(index_elements=["event_key"]))
 
 
 async def checkout(db: AsyncSession, actor: m.User, data: s.Checkout, key: str) -> m.Order:

@@ -321,6 +321,12 @@ class Notification(Entity, Base):
     campaign_id: Mapped[str | None] = mapped_column(ForeignKey("campaigns.id"))
     order_id: Mapped[str | None] = mapped_column(ForeignKey("orders.id"))
     telegram_message_id: Mapped[int | None] = mapped_column(Integer)
+    telegram_chat_id: Mapped[int | None] = mapped_column(BigInteger)
+    telegram_location_message_id: Mapped[int | None] = mapped_column(Integer)
+    telegram_receipt_message_id: Mapped[int | None] = mapped_column(Integer)
+    receipt_id: Mapped[str | None] = mapped_column(ForeignKey("payment_receipts.id"))
+    event: Mapped[str | None] = mapped_column(String(32))
+    event_key: Mapped[str | None] = mapped_column(String(200), unique=True)
     required_role: Mapped[str | None] = mapped_column(String(16))
     __table_args__ = (UniqueConstraint("campaign_id", "user_id"), Index("ix_notifications_due", "sent_at", "next_attempt"))
 

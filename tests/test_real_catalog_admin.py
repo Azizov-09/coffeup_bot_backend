@@ -20,7 +20,7 @@ from app.bot.worker import deliver_one
 from app.core.config import settings
 from app.core.errors import DomainError
 from app.db import models as m
-from app.modules import telegram_admin
+from app.modules import orders, telegram_admin
 from app.seeders import real
 from app.seeders.base import identity
 from tests.conftest import checkout_data, create_order, login
@@ -349,3 +349,105 @@ async def test_admin_actual_receipt_location_and_payment_confirmation(client, se
     async with factory() as db:
         payment = await db.get(m.Payment, order['payment_id'])
         assert payment.status == 'PAID' and payment.amount == 35000 and payment.verifier_id == seed['admin']
+
+
+async def test_notification_outbox_deduplication_location_and_receipt_delivery(client, seed, factory):
+    async with factory.begin() as db:
+        (await db.get(m.User, seed['admin'])).telegram_id = 777000111
+        setting = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == 'CARD_TRANSFER'))
+        setting.active, setting.card_number = True, '8600000000000000'
+    await login(client, 'customer')
+    order = await create_order(client, seed, method='CARD_TRANSFER', fulfillment='DELIVERY')
+    async with factory.begin() as db:
+        db_order = await db.get(m.Order, order['id'])
+        before_count = await db.scalar(select(func.count()).select_from(m.Notification).where(m.Notification.order_id == order['id'], m.Notification.user_id == seed['admin']))
+        await orders.notify(db, db_order, 'NEW')
+        after_count = await db.scalar(select(func.count()).select_from(m.Notification).where(m.Notification.order_id == order['id'], m.Notification.user_id == seed['admin']))
+        assert before_count == after_count == 1
+        await db.execute(update(m.Notification).where(m.Notification.user_id != seed['admin']).values(sent_at=m.now()))
+
+    bot = AsyncMock(spec=Bot)
+    bot.send_message.return_value = SimpleNamespace(message_id=501)
+    bot.send_location.side_effect = [RuntimeError('Transient location error'), SimpleNamespace(message_id=502)]
+    assert await deliver_one(bot, factory)
+    async with factory.begin() as db:
+        job = await db.scalar(select(m.Notification).where(m.Notification.order_id == order['id'], m.Notification.user_id == seed['admin']))
+        assert job.telegram_message_id == 501 and job.telegram_location_message_id is None and job.sent_at is None
+        job.next_attempt = m.now() - timedelta(seconds=1)
+    assert await deliver_one(bot, factory)
+    assert bot.edit_message_text.call_args.kwargs['message_id'] == 501
+    bot.send_location.assert_awaited_with(777000111, latitude=41.31, longitude=69.28)
+    async with factory() as db:
+        job = await db.scalar(select(m.Notification).where(m.Notification.order_id == order['id'], m.Notification.user_id == seed['admin']))
+        assert job.telegram_location_message_id == 502 and job.sent_at is not None
+
+    buffer = io.BytesIO()
+    Image.new('RGB', (30, 30), 'white').save(buffer, 'PNG')
+    upload_res = await client.post(f"/api/v1/payments/{order['payment_id']}/receipts", files={'file': ('receipt.png', buffer.getvalue(), 'image/png')})
+    assert upload_res.status_code == 200, upload_res.text
+    async with factory.begin() as db:
+        await db.execute(update(m.Notification).where(m.Notification.user_id != seed['admin']).values(sent_at=m.now()))
+    bot.edit_message_text.return_value = SimpleNamespace(message_id=501)
+    bot.send_photo.return_value = SimpleNamespace(message_id=503)
+    assert await deliver_one(bot, factory)
+    assert bot.send_photo.call_args.args[0] == 777000111
+    assert '35 000' in bot.send_photo.call_args.kwargs['caption']
+    async with factory() as db:
+        receipt_job = await db.scalar(select(m.Notification).where(m.Notification.receipt_id == upload_res.json()['id'], m.Notification.user_id == seed['admin']))
+        assert receipt_job.telegram_receipt_message_id == 503
+
+
+async def test_admin_categories_draft_toggle_guard_search_reset_and_expanded_reports(client, seed, factory, monkeypatch):
+    monkeypatch.setattr(bot_admin, 'SessionFactory', factory)
+    await real.run(factory=factory)
+    msg, state, bot = message('/admin'), context(), AsyncMock(spec=Bot)
+    msg.chat.id = msg.from_user.id
+    msg.edit_text = AsyncMock()
+    async with factory.begin() as db:
+        token = await telegram_admin.issue(db, 'admin')
+        await telegram_admin.redeem(db, token, msg.from_user.id)
+
+    async def click(data):
+        query = MagicMock(spec=CallbackQuery)
+        query.message, query.from_user, query.data, query.id = msg, msg.from_user, 'a:' + data, 'cb-extra'
+        query.answer = AsyncMock()
+        await bot_admin.on_callback(query, state, bot)
+        return query
+
+    for action_data in ('categories:0', f"category:{identity('real:category:hot-coffee')}:0", 'notifications', 'stats:today'):
+        res = await click(action_data)
+        assert not res.answer.call_args.kwargs.get('show_alert'), action_data
+
+    # Unpriced draft cannot be toggled active via callback or button.
+    draft_id = identity('real:product:latte')
+    res = await click('product:' + draft_id)
+    assert not res.answer.call_args.kwargs.get('show_alert')
+    last_markup = msg.edit_text.call_args.kwargs['reply_markup']
+    assert not any(b.callback_data and b.callback_data.startswith('a:toggle:') for row in last_markup.inline_keyboard for b in row)
+    blocked_toggle = await click(f'toggle:{draft_id}:1')
+    assert blocked_toggle.answer.call_args.kwargs['show_alert']
+
+    # Searching a customer resets admin_search FSM state after displaying results.
+    await click('search')
+    msg.text = 'customer'
+    await bot_admin.on_message(msg, state, bot)
+    assert await state.get_state() is None
+
+    # Expanded report Summary and Metric (quantity) endpoints work cleanly.
+    await login(client, 'customer')
+    order = await create_order(client, seed)
+    await login(client, 'admin')
+    accept_res = await client.post(f"/api/v1/orders/{order['id']}/accept", json={'version': 1})
+    assert accept_res.status_code == 200
+    cash_res = await client.post(f"/api/v1/payments/{order['payment_id']}/confirm-cash", json={'version': 1, 'amount': 35000}, headers={'Idempotency-Key': 'report-cash-confirm'})
+    assert cash_res.status_code == 200
+    summary = (await client.get('/api/v1/reports/summary')).json()
+    assert summary['paid_orders'] == 1
+    assert summary['average_order_value'] == 35000
+    assert summary['order_surcharge_total'] == 10000
+    assert summary['payment_method_revenue']['CASH'] == 35000
+    assert summary['active_customers'] == 1
+    assert summary['order_status_counts']['ACCEPTED'] == 1
+    products_report = (await client.get('/api/v1/reports/products')).json()
+    assert products_report[0]['quantity'] == 1
+

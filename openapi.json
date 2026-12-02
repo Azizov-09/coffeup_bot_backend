@@ -18451,6 +18451,17 @@
           "revenue": {
             "type": "integer",
             "title": "Revenue"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
           }
         },
         "additionalProperties": false,
@@ -20566,6 +20577,50 @@
           "unpaid": {
             "type": "integer",
             "title": "Unpaid"
+          },
+          "paid_orders": {
+            "type": "integer",
+            "title": "Paid Orders",
+            "default": 0
+          },
+          "average_order_value": {
+            "type": "integer",
+            "title": "Average Order Value",
+            "default": 0
+          },
+          "active_customers": {
+            "type": "integer",
+            "title": "Active Customers",
+            "default": 0
+          },
+          "discount_total": {
+            "type": "integer",
+            "title": "Discount Total",
+            "default": 0
+          },
+          "bonus_spent_total": {
+            "type": "integer",
+            "title": "Bonus Spent Total",
+            "default": 0
+          },
+          "order_surcharge_total": {
+            "type": "integer",
+            "title": "Order Surcharge Total",
+            "default": 0
+          },
+          "order_status_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Order Status Counts"
+          },
+          "payment_method_revenue": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Payment Method Revenue"
           }
         },
         "additionalProperties": false,
