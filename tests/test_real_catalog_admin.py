@@ -463,3 +463,89 @@ async def test_admin_categories_draft_toggle_guard_search_reset_and_expanded_rep
     products_report = (await client.get('/api/v1/reports/products')).json()
     assert products_report[0]['quantity'] == 1
 
+
+async def test_branch_api_returns_zero_delivery_fee_consistently(client, seed, factory):
+    async with factory.begin() as db:
+        legacy_branch = await db.get(m.Branch, seed['branch'])
+        legacy_branch.delivery_fee = 10000
+        legacy_order = m.Order(
+            number='LEGACY-BRANCH-SNAP',
+            customer_id=seed['customer'],
+            branch_id=seed['branch'],
+            fulfillment='DELIVERY',
+            subtotal=25000,
+            delivery_fee=12000,
+            total=37000,
+            idempotency_key='legacy-branch-snap',
+            request_hash='1' * 64,
+        )
+        db.add(legacy_order)
+        await db.flush()
+        legacy_order_id = legacy_order.id
+
+    await login(client, 'admin')
+    listed = (await client.get('/api/v1/branches')).json()['items']
+    assert listed and all(b['delivery_fee'] == 0 for b in listed)
+    single = (await client.get(f"/api/v1/branches/{seed['branch']}")).json()
+    assert single['delivery_fee'] == 0
+    nearest = (await client.get('/api/v1/geo/nearest', params={'latitude': 41.31, 'longitude': 69.28})).json()
+    assert nearest and all(item['branch']['delivery_fee'] == 0 for item in nearest)
+
+    created = (await client.post('/api/v1/branches', json={
+        'name': 'Chilonzor', 'address': 'Toshkent', 'latitude': 41.28, 'longitude': 69.21,
+        'opens_at': '08:00', 'closes_at': '23:00', 'delivery_fee': 10000,
+    })).json()
+    assert created['delivery_fee'] == 0
+    patched = (await client.patch(f"/api/v1/branches/{created['id']}", json={
+        'name': 'Chilonzor', 'address': 'Toshkent', 'latitude': 41.28, 'longitude': 69.21,
+        'opens_at': '08:00', 'closes_at': '23:00', 'delivery_fee': 25000, 'version': created['version'],
+    })).json()
+    assert patched['delivery_fee'] == 0
+    async with factory() as db:
+        assert (await db.get(m.Branch, created['id'])).delivery_fee == 0
+    preserved = (await client.get('/api/v1/orders/' + legacy_order_id)).json()
+    assert preserved['delivery_fee'] == 12000 and preserved['total'] == 37000
+
+
+async def test_auth_profile_exposes_real_telegram_status_without_hardcoding(client, seed, factory, monkeypatch):
+    monkeypatch.setattr(bot_admin, 'SessionFactory', factory)
+    login_res = await login(client, 'admin')
+    initial_me = (await client.get('/api/v1/auth/me')).json()
+    assert login_res.json()['telegram_linked'] is False
+    assert initial_me['telegram_linked'] is False
+    assert initial_me['telegram_username'] is None
+    assert 'telegram_id' not in initial_me and 'token' not in initial_me
+
+    # Username matching an external handle without numeric Telegram link must be denied.
+    spoof = message('/admin', telegram_id=999000111)
+    spoof.chat.id = spoof.from_user.id
+    spoof.from_user.username = 'ibragimov_kh'
+    await bot_admin.on_message(spoof, context(), AsyncMock(spec=Bot))
+    assert 'ruxsati' in spoof.answer.call_args.args[0]
+
+    async with factory.begin() as db:
+        token = await telegram_admin.issue(db, 'admin')
+    redeem_msg = message('/start admin_' + token, telegram_id=555444333)
+    redeem_msg.chat.id = redeem_msg.from_user.id
+    redeem_msg.from_user.username = 'verified_boss'
+    await bot_admin.on_message(redeem_msg, context(), AsyncMock(spec=Bot))
+
+    linked_me = (await client.get('/api/v1/auth/me')).json()
+    assert linked_me['telegram_linked'] is True
+    assert linked_me['telegram_username'] == '@verified_boss'
+    assert 'telegram_id' not in linked_me and token not in str(linked_me)
+
+    # Numeric Telegram ID remains the sole authorization key even when username changes.
+    follow_up = message('/admin', telegram_id=555444333)
+    follow_up.chat.id = follow_up.from_user.id
+    follow_up.from_user.username = 'boss_renamed'
+    await bot_admin.on_message(follow_up, context(), AsyncMock(spec=Bot))
+    assert (await client.get('/api/v1/auth/me')).json()['telegram_username'] == '@boss_renamed'
+
+    async with factory.begin() as db:
+        await telegram_admin.unlink(db, 'admin')
+    unlinked_me = (await client.get('/api/v1/auth/me')).json()
+    assert unlinked_me['telegram_linked'] is False
+    assert unlinked_me['telegram_username'] is None
+
+

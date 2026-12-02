@@ -1,5 +1,6 @@
 """Privileged Telegram entry: short-lived bearer links, numeric IDs and audited revocation."""
 import hashlib
+import re
 import secrets
 from datetime import timedelta
 
@@ -11,10 +12,20 @@ from app.modules import orders
 from app.modules.common import audit
 
 
-async def principal(db, telegram_id: int) -> m.User:
+def normalize_username(username: str | None) -> str | None:
+    cleaned = (username or "").strip().lstrip("@")
+    if not cleaned or not re.fullmatch(r"[A-Za-z0-9_]{3,63}", cleaned):
+        return None
+    return "@" + cleaned
+
+
+async def principal(db, telegram_id: int, username: str | None = None) -> m.User:
     actor = await db.scalar(select(m.User).where(m.User.telegram_id == telegram_id))
     require(actor is not None and actor.active and actor.role == "ADMIN", "ADMIN_REQUIRED", "Administrator ruxsati talab qilinadi", 403)
     assert actor is not None
+    normalized = normalize_username(username)
+    if normalized is not None and actor.telegram_username != normalized:
+        actor.telegram_username = normalized
     return actor
 
 
@@ -31,7 +42,7 @@ async def issue(db, login: str) -> str:
     return token
 
 
-async def redeem(db, token: str, telegram_id: int) -> m.User:
+async def redeem(db, token: str, telegram_id: int, username: str | None = None) -> m.User:
     await orders.finance_lock(db)
     link = await db.scalar(select(m.AdminLink).where(m.AdminLink.token_hash == hashlib.sha256(token.encode()).hexdigest()).with_for_update())
     require(link is not None and not link.used and link.expires_at > m.now(), "LINK_EXPIRED", "Ulash havolasi eskirgan yoki ishlatilgan", 403)
@@ -44,10 +55,12 @@ async def redeem(db, token: str, telegram_id: int) -> m.User:
     if previous and previous.id != actor.id:
         require(previous.role == "CUSTOMER", "LINK_CONFLICT", "Telegram boshqa xodimga ulangan", 409)
         previous.telegram_id = None
+        previous.telegram_username = None
         previous.version += 1
         audit(db, actor, "TELEGRAM_CUSTOMER_DETACHED", previous)
         await db.flush()
     actor.telegram_id = telegram_id
+    actor.telegram_username = normalize_username(username)
     actor.version += 1
     link.used = True
     audit(db, actor, "TELEGRAM_ADMIN_LINKED", actor, telegram_id=telegram_id)
@@ -61,6 +74,7 @@ async def unlink(db, login: str) -> None:
     require(actor is not None and actor.role == "ADMIN", "ADMIN_REQUIRED", "ADMIN hisobini tanlang")
     assert actor is not None
     actor.telegram_id = None
+    actor.telegram_username = None
     actor.version += 1
     await db.execute(update(m.AdminLink).where(m.AdminLink.user_id == actor.id).values(used=True))
     audit(db, actor, "TELEGRAM_ADMIN_UNLINKED", actor)

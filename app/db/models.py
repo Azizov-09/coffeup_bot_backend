@@ -44,11 +44,16 @@ class User(Entity, Base):
     login: Mapped[str | None] = mapped_column(String(80), unique=True)
     password_hash: Mapped[str | None] = mapped_column(Text)
     telegram_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    telegram_username: Mapped[str | None] = mapped_column(String(64))
     role: Mapped[str] = mapped_column(String(16), default="CUSTOMER")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     marketing_consent: Mapped[bool] = mapped_column(Boolean, default=False)
     bonus_balance: Mapped[int] = mapped_column(Integer, default=0)
     __table_args__ = (CheckConstraint("bonus_balance >= 0"), CheckConstraint("role IN ('CUSTOMER','ADMIN','OPERATOR','BARISTA','WAITER')", name="users_role_check"))
+
+    @property
+    def telegram_linked(self) -> bool:
+        return self.telegram_id is not None
 
 
 class Session(Entity, Base):

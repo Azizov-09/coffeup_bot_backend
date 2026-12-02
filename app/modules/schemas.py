@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Any, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.enums import OrderStatus, PaymentMethod, PaymentStatus, Role
 
@@ -71,6 +71,8 @@ class UserOut(Record):
     active: bool
     marketing_consent: bool
     bonus_balance: int
+    telegram_linked: bool = False
+    telegram_username: str | None = None
 
 
 class CustomerPatch(Version):
@@ -174,7 +176,10 @@ class BranchPatch(BranchIn, Version):
 
 
 class BranchOut(BranchIn, Record):
-    pass
+    @field_validator("delivery_fee", mode="before")
+    @classmethod
+    def free_delivery(cls, _value: Any) -> int:
+        return 0
 
 
 class AvailabilityIn(Schema):

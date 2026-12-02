@@ -20755,6 +20755,22 @@
           "bonus_balance": {
             "type": "integer",
             "title": "Bonus Balance"
+          },
+          "telegram_linked": {
+            "type": "boolean",
+            "title": "Telegram Linked",
+            "default": false
+          },
+          "telegram_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Telegram Username"
           }
         },
         "additionalProperties": false,

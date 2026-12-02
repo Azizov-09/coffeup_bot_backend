@@ -63,6 +63,8 @@ async def execute(resource: str, action: str, db: AsyncSession, actor: m.User | 
     await orders.finance_lock(db)
     if action == "create":
         data = body.model_dump(exclude={"variants"})
+        if resource == "branches":
+            data["delivery_fee"] = 0
         await validate_relations(db, resource, data)
         entity = model(**data)
         db.add(entity)
@@ -84,6 +86,8 @@ async def execute(resource: str, action: str, db: AsyncSession, actor: m.User | 
             entity.active = False
         elif action == "update":
             data = body.model_dump(exclude={"version", "variants"})
+            if resource == "branches":
+                data["delivery_fee"] = 0
             if resource == "products" and "flavors" not in body.model_fields_set:
                 data.pop("flavors", None)
             await validate_relations(db, resource, data)

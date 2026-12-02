@@ -173,11 +173,12 @@ async def on_message(message: Message, state: FSMContext, bot):
         result: tuple[str, list]
         text = (message.text or "").strip()
         async with SessionFactory.begin() as db:
+            username = getattr(message.from_user, "username", None)
             if text.startswith("/start admin_"):
-                actor = await telegram_admin.redeem(db, text.split("admin_", 1)[1], message.from_user.id)
+                actor = await telegram_admin.redeem(db, text.split("admin_", 1)[1], message.from_user.id, username)
                 await state.clear()
             else:
-                actor = await telegram_admin.principal(db, message.from_user.id)
+                actor = await telegram_admin.principal(db, message.from_user.id, username)
             data = await state.get_data()
             current = await state.get_state()
             if text.startswith(("/start", "/admin", "/cancel")):
@@ -246,7 +247,7 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
         action = parts[0]
         message = query.message
         async with SessionFactory.begin() as db:
-            actor = await telegram_admin.principal(db, query.from_user.id)
+            actor = await telegram_admin.principal(db, query.from_user.id, getattr(query.from_user, "username", None))
             if action == "home":
                 await state.clear()
                 result = await dashboard(db, actor)

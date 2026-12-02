@@ -18,6 +18,8 @@ async def seed(db: AsyncSession) -> dict[str, str]:
         "name": "COFFEEUP · Toshkent", "address": "Toshkent · demo filial", "latitude": 41.3111,
         "longitude": 69.2797, "opens_at": "00:00", "closes_at": "00:00",
     }, m.Branch.name.in_(["COFFEEUP · Toshkent", "Development filial"]))
+    if branch.delivery_fee != 0:
+        branch.delivery_fee = 0
     categories = {}
     for key, name, aliases, position in [
         ("classic", "Klassik kofelar", ["Klassik kofelar", "Development kofe"], 1),
