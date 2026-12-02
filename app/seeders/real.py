@@ -98,10 +98,11 @@ async def run(*, dry_run=False, update=False, archive_demo=False, allow_producti
                     product.image_path = name
                 report['active_products' if product.active else 'draft_products'] += 1
             if archive_demo:
+                real_ids = set((await db.scalars(select(m.SeedRecord.resource_id).where(m.SeedRecord.key.like('real:%')))).all())
                 for slug in ('americano', 'cappuccino', 'latte', 'mocha', 'ice-latte'):
                     key = 'product:'+slug
                     record = await db.get(m.SeedRecord, key)
-                    if record and record.resource_id == identity(key):
+                    if record and record.resource_id not in real_ids:
                         product = await db.get(m.Product, record.resource_id)
                         if product and product.active:
                             product.active = False
@@ -110,7 +111,7 @@ async def run(*, dry_run=False, update=False, archive_demo=False, allow_producti
                 # Legacy paid add-ons are development records, not owner-menu flavors.
                 for slug in ('vanilla', 'caramel', 'espresso'):
                     record = await db.get(m.SeedRecord, 'option:'+slug)
-                    if record and record.resource_id == identity('option:'+slug):
+                    if record and record.resource_id not in real_ids:
                         option = await db.get(m.ProductOption, record.resource_id)
                         if option and option.active:
                             option.active = False

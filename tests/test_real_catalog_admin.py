@@ -119,8 +119,20 @@ async def test_real_catalog_production_flag_and_safe_archive(seed, factory, monk
     with pytest.raises(DomainError):
         await real.run(factory=factory, allow_production=True, archive_demo=True)
     monkeypatch.setattr(real, 'settings', lambda: SimpleNamespace(environment='test', storage_path=storage_path))
-    await real.run(factory=factory, archive_demo=True)
+    async with factory.begin() as db:
+        legacy_demo = m.Product(name='Legacy Demo Ice Latte', category_id=seed['category'], active=True)
+        db.add(legacy_demo)
+        await db.flush()
+        legacy_demo_id = legacy_demo.id
+        db.add(m.SeedRecord(key='product:ice-latte', resource_id=legacy_demo_id))
+    dry_report = await real.run(factory=factory, dry_run=True, archive_demo=True)
+    assert dry_report['archived_demo'] == 1
     async with factory() as db:
+        assert (await db.get(m.Product, legacy_demo_id)).active  # Dry-run rolls back archival cleanly.
+    applied = await real.run(factory=factory, archive_demo=True)
+    assert applied['archived_demo'] == 1
+    async with factory() as db:
+        assert not (await db.get(m.Product, legacy_demo_id)).active
         assert (await db.get(m.Product, seed['product'])).active  # Name alone never identifies demo data.
 
 
