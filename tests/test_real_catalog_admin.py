@@ -1,0 +1,351 @@
+import hashlib
+import io
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from aiogram import Bot
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.methods import SendMessage
+from aiogram.types import CallbackQuery
+from PIL import Image
+from pypdf import PdfWriter
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
+
+from app.bot import admin as bot_admin
+from app.bot.ui import html_pages, send_styled
+from app.bot.worker import deliver_one
+from app.core.config import settings
+from app.core.errors import DomainError
+from app.db import models as m
+from app.modules import telegram_admin
+from app.seeders import real
+from app.seeders.base import identity
+from tests.conftest import checkout_data, create_order, login
+from tests.test_bot_transport import context, message
+
+
+async def test_admin_style_fallback_preserves_actions_and_unrelated_errors():
+    markup = bot_admin.keyboard([[('Tasdiqlash', 'yes'), ('Bekor qilish', 'cancel:order:1')]])
+    send = AsyncMock(side_effect=[TelegramBadRequest(method=SendMessage(chat_id=1, text='test'), message='unsupported style field'), SimpleNamespace(message_id=123)])
+    await send_styled(send, 1, 'Test', reply_markup=markup)
+    plain = send.call_args.kwargs['reply_markup']
+    assert [b.callback_data for b in plain.inline_keyboard[0]] == ['a:yes', 'a:cancel:order:1']
+    assert all(b.style is None for b in plain.inline_keyboard[0])
+    send.side_effect = TelegramBadRequest(method=SendMessage(chat_id=1, text='test'), message='chat not found')
+    with pytest.raises(TelegramBadRequest):
+        await send_styled(send, 1, 'Test', reply_markup=markup)
+
+
+def test_long_admin_html_is_complete_and_balanced():
+    from html import unescape
+    text = '<b>' + ('&lt;Mijoz&gt; &amp; ☕\n' * 900) + '</b>'
+    pages = html_pages(text)
+    assert len(pages) > 1 and all(len(p) <= 3900 for p in pages)
+    assert all(p.startswith('<b>') and p.endswith('</b>') for p in pages)
+    assert ''.join(unescape(p.removeprefix('<b>').removesuffix('</b>')) for p in pages) == unescape(text[3:-4])
+
+
+@pytest.mark.parametrize("fulfillment", ["PICKUP", "DELIVERY"])
+@pytest.mark.parametrize("method", ["CASH", "CARD_TRANSFER", "QR_TRANSFER"])
+async def test_fee_once_for_all_payments_and_quantities(client, seed, factory, fulfillment, method):
+    async with factory.begin() as db:
+        setting = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == method))
+        setting.active, setting.card_number, setting.qr_path = True, "8600000000000000", "test-qr.png"
+        branch = await db.get(m.Branch, seed['branch'])
+        branch.delivery_fee = 99999  # Legacy branch fees must never reach customer totals.
+    await login(client, 'customer')
+    body = checkout_data(seed, method=method, fulfillment=fulfillment)
+    body['items'][0]['quantity'] = 3
+    quote = (await client.post('/api/v1/orders/quote', json=body)).json()
+    assert (quote['subtotal'], quote['order_surcharge'], quote['delivery_fee'], quote['total']) == (75000, 10000, 0, 85000)
+    body['expected_total'] = quote['total']
+    for _ in range(2):
+        response = await client.post('/api/v1/orders', json=body, headers={'Idempotency-Key': 'one-surcharge-order'})
+        assert response.status_code == 200, response.text
+        order = response.json()
+        assert order['total'] == 85000 and order['order_surcharge'] == 10000
+    async with factory() as db:
+        assert await db.scalar(select(func.count()).select_from(m.Order)) == 1
+        payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == order['id']))
+        assert payment.amount == 85000
+        assert (await db.scalar(select(m.OrderItem))).unit_price == 25000
+        with pytest.raises(IntegrityError):
+            await db.execute(update(m.Order).where(m.Order.id == order['id']).values(order_surcharge=20000, total=95000))
+        await db.rollback()
+
+
+async def test_real_catalog_dry_run_repeat_edits_and_draft_safety(client, seed, factory):
+    report = await real.run(factory=factory, dry_run=True)
+    assert report['products_created'] == 16 and report['categories_created'] == 6
+    async with factory() as db:
+        assert await db.scalar(select(func.count()).select_from(m.Product)) == 1
+    report = await real.run(factory=factory)
+    assert report['active_products'] == 3 and report['draft_products'] == 13
+    assert len(report['price_confirmation_required']) == 13
+    async with factory.begin() as db:
+        variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == identity('real:product:iced-latte')))
+        assert variant.price == 25000 and variant.size == 'M'
+        variant.price = 27000
+    report = await real.run(factory=factory)
+    assert report['products_created'] == 0 and report['products_skipped'] == 16
+    async with factory() as db:
+        assert (await db.scalar(select(m.Variant).where(m.Variant.product_id == identity('real:product:iced-latte')))).price == 27000
+    await login(client, 'admin')
+    archived = (await client.get('/api/v1/products', params={'status': 'archived', 'page_size': 100})).json()
+    assert archived['total'] == 13
+    draft = next(p for p in archived['items'] if p['name'] == 'Latte')
+    assert draft['variants'] == [] and not draft['active']
+    await login(client, 'customer')
+    body = checkout_data(seed)
+    body['items'][0].update(product_id=draft['id'], size='M')
+    assert (await client.post('/api/v1/orders/quote', json=body)).status_code == 400
+    body['items'][0].update(product_id=identity('real:product:iced-latte'), temperature='COLD', flavor='Vanil')
+    quote = await client.post('/api/v1/orders/quote', json=body)
+    assert quote.status_code == 200, quote.text
+    assert quote.json()['total'] == 37000
+    assert quote.json()['items'][0]['flavor'] == 'Vanil'
+    body['items'][0]['flavor'] = 'Invented'
+    assert (await client.post('/api/v1/orders/quote', json=body)).status_code == 400
+
+
+async def test_real_catalog_production_flag_and_safe_archive(seed, factory, monkeypatch):
+    storage_path = settings().storage_path
+    monkeypatch.setattr(real, 'settings', lambda: SimpleNamespace(environment='production', storage_path=storage_path))
+    with pytest.raises(DomainError, match='allow-production'):
+        await real.run(factory=factory)
+    with pytest.raises(DomainError):
+        await real.run(factory=factory, allow_production=True, archive_demo=True)
+    monkeypatch.setattr(real, 'settings', lambda: SimpleNamespace(environment='test', storage_path=storage_path))
+    await real.run(factory=factory, archive_demo=True)
+    async with factory() as db:
+        assert (await db.get(m.Product, seed['product'])).active  # Name alone never identifies demo data.
+
+
+async def test_admin_link_is_hashed_single_use_expires_and_revokes(seed, factory):
+    async with factory.begin() as db:
+        token = await telegram_admin.issue(db, 'admin')
+        await db.flush()
+        link = await db.scalar(select(m.AdminLink))
+        assert link.token_hash == hashlib.sha256(token.encode()).hexdigest()
+        assert token not in link.token_hash
+    async with factory.begin() as db:
+        actor = await telegram_admin.redeem(db, token, 12345678)
+        assert actor.id == seed['admin']
+        assert (await telegram_admin.principal(db, 12345678)).role == 'ADMIN'
+    async with factory.begin() as db:
+        with pytest.raises(DomainError):
+            await telegram_admin.redeem(db, token, 87654321)
+    async with factory.begin() as db:
+        await telegram_admin.unlink(db, 'admin')
+        with pytest.raises(DomainError):
+            await telegram_admin.principal(db, 12345678)
+        token = await telegram_admin.issue(db, 'admin')
+        await db.flush()
+        link = await db.scalar(select(m.AdminLink).where(m.AdminLink.used.is_(False)))
+        link.expires_at = m.now()-timedelta(seconds=1)
+    async with factory.begin() as db:
+        with pytest.raises(DomainError):
+            await telegram_admin.redeem(db, token, 12345678)
+
+
+async def test_admin_bot_permissions_real_dashboard_and_action_confirmation(client, seed, factory, monkeypatch):
+    monkeypatch.setattr(bot_admin, 'SessionFactory', factory)
+    await login(client, 'customer')
+    order = await create_order(client, seed)
+    msg, state, bot = message('/admin'), context(), AsyncMock(spec=Bot)
+    msg.chat.id = msg.from_user.id
+    msg.edit_text = AsyncMock()
+    await bot_admin.on_message(msg, state, bot)
+    assert 'ruxsati' in msg.answer.call_args.args[0]
+    async with factory.begin() as db:
+        token = await telegram_admin.issue(db, 'admin')
+        await telegram_admin.redeem(db, token, msg.from_user.id)
+    msg.text = '/start'
+    await bot_admin.on_message(msg, state, bot)
+    assert 'COFFEEUP | ADMIN' in msg.answer.call_args.args[0]
+    async def click(data):
+        query = MagicMock(spec=CallbackQuery)
+        query.message, query.from_user, query.data, query.id = msg, msg.from_user, 'a:'+data, 'test-callback-id'
+        query.answer = AsyncMock()
+        await bot_admin.on_callback(query, state, bot)
+        return query
+    for data in ('home', 'list:NEW:0', 'payments:0', 'products:0', 'customers:0', 'stats:today', 'support:0', 'settings', 'product:'+seed['product'], 'order:'+order['id']):
+        query = await click(data)
+        assert not query.answer.call_args.kwargs.get('show_alert'), data
+    await click(f"accept:{order['id']}:1")
+    async with factory() as db:
+        assert (await db.get(m.Order, order['id'])).status == 'NEW'
+    await click('yes')
+    async with factory() as db:
+        assert (await db.get(m.Order, order['id'])).status == 'ACCEPTED'
+    async with factory.begin() as db:
+        actor = await db.get(m.User, seed['admin'])
+        actor.active = False
+    query = await click('home')
+    assert query.answer.call_args.kwargs['show_alert']
+
+
+async def test_legacy_order_keeps_zero_surcharge(client, seed, factory):
+    async with factory.begin() as db:
+        legacy = m.Order(number='LEGACY-ORDER', customer_id=seed['customer'], branch_id=seed['branch'], fulfillment='PICKUP', subtotal=25000, delivery_fee=0, total=25000, idempotency_key='legacy-order', request_hash='0'*64)
+        db.add(legacy)
+        await db.flush()
+        legacy_id = legacy.id
+    await login(client, 'admin')
+    order = (await client.get('/api/v1/orders/'+legacy_id)).json()
+    assert order['total'] == 25000 and order['order_surcharge'] == 0
+
+
+async def test_quote_multiple_lines_addons_discounts_and_historical_prices(client, seed, factory):
+    async with factory.begin() as db:
+        addon = m.ProductOption(name='Synthetic syrup', kind='SYRUP', price=3000, product_ids=[seed['product']])
+        db.add(addon)
+        db.add(m.Promo(code='TEN', kind='PERCENT', value=10, expires_at=m.now()+timedelta(days=1)))
+        (await db.get(m.User, seed['customer'])).bonus_balance = 5000
+        await db.flush()
+        addon_id = addon.id
+    await login(client, 'customer')
+    body = checkout_data(seed, fulfillment='DELIVERY')
+    second = dict(body['items'][0])
+    body['items'][0].update(quantity=2, option_ids=[addon_id])
+    body['items'].append(second)
+    body.update(promo_code='TEN', bonus_spend=5000)
+    quoted = await client.post('/api/v1/orders/quote', json=body)
+    assert quoted.status_code == 200, quoted.text
+    quote = quoted.json()
+    assert (quote['subtotal'], quote['discount'], quote['bonus_spent'], quote['total']) == (81000, 8100, 5000, 77900)
+    assert quote['order_surcharge'] == 10000 and quote['delivery_fee'] == 0
+    body['expected_total'] = 67900  # Attempt to omit the per-order surcharge.
+    assert (await client.post('/api/v1/orders', json=body, headers={'Idempotency-Key': 'multi-line-fee'})).status_code == 409
+    body['expected_total'] = quote['total']
+    created = await client.post('/api/v1/orders', json=body, headers={'Idempotency-Key': 'multi-line-fee'})
+    assert created.status_code == 200, created.text
+    original = created.json()
+    async with factory.begin() as db:
+        (await db.scalar(select(m.Variant).where(m.Variant.product_id == seed['product']))).price = 99000
+        (await db.get(m.ProductOption, addon_id)).price = 9000
+        assert (await db.scalar(select(m.Payment))).amount == 77900
+    retry = await client.post('/api/v1/orders', json=body, headers={'Idempotency-Key': 'multi-line-fee'})
+    assert retry.status_code == 200 and retry.json() == original
+    await login(client, 'admin')
+    assert (await client.get('/api/v1/orders/'+original['id'])).json() == original
+    await login(client, 'barista')
+    assert (await client.get('/api/v1/orders/'+original['id'])).json()['order_surcharge'] is None
+
+
+async def test_admin_outbox_retries_edits_and_rechecks_preferences(client, seed, factory):
+    async with factory.begin() as db:
+        (await db.get(m.User, seed['admin'])).telegram_id = 12345678
+        (await db.get(m.User, seed['customer'])).name = '<b>unsafe & name</b>'
+    await login(client, 'customer')
+    order = await create_order(client, seed)
+    async with factory.begin() as db:
+        await db.execute(update(m.Notification).where(m.Notification.user_id != seed['admin']).values(sent_at=m.now()))
+    bot = AsyncMock(spec=Bot)
+    bot.send_message.side_effect = RuntimeError('Offline simulated failure')
+    assert await deliver_one(bot, factory)
+    async with factory.begin() as db:
+        job = await db.scalar(select(m.Notification).where(m.Notification.user_id == seed['admin']))
+        assert job.last_error == 'TRANSIENT_TELEGRAM_ERROR' and job.sent_at is None
+        job.next_attempt = m.now()-timedelta(seconds=1)
+    bot.send_message.side_effect = None
+    bot.send_message.return_value = SimpleNamespace(message_id=100)
+    assert await deliver_one(bot, factory)
+    text = bot.send_message.call_args.args[1]
+    assert '10 000' in text and '35 000' in text and 'BEPUL' in text
+    assert '&lt;b&gt;unsafe &amp; name&lt;/b&gt;' in text
+    await login(client, 'admin')
+    accepted = await client.post('/api/v1/orders/'+order['id']+'/accept', json={'version': 1})
+    assert accepted.status_code == 200, accepted.text
+    async with factory.begin() as db:
+        await db.execute(update(m.Notification).where(m.Notification.user_id != seed['admin']).values(sent_at=m.now()))
+    assert await deliver_one(bot, factory)
+    assert bot.edit_message_text.call_args.kwargs['message_id'] == 100
+    assert bot.send_message.call_count == 2  # Failure and retry; later status edits the message.
+    async with factory.begin() as db:
+        actor = await db.get(m.User, seed['admin'])
+        pref = await telegram_admin.preferences(db, actor)
+        pref.support = False
+        db.add(m.Notification(user_id=actor.id, required_role='ADMIN', text='Yangi murojaat. /admin orqali oching.'))
+    assert await deliver_one(bot, factory)
+    assert bot.send_message.call_count == 2
+    async with factory.begin() as db:
+        actor = await db.get(m.User, seed['admin'])
+        actor.active = False
+        db.add(m.Notification(user_id=actor.id, order_id=order['id'], text='Buyurtma: NEW'))
+    assert await deliver_one(bot, factory)
+    assert bot.send_message.call_count == 2
+
+
+async def test_admin_price_confirmation_and_invalid_callbacks(seed, factory, monkeypatch):
+    monkeypatch.setattr(bot_admin, 'SessionFactory', factory)
+    msg, state, bot = message('/admin'), context(), AsyncMock(spec=Bot)
+    msg.chat.id = msg.from_user.id
+    msg.edit_text = AsyncMock()
+    async with factory.begin() as db:
+        token = await telegram_admin.issue(db, 'admin')
+        await telegram_admin.redeem(db, token, msg.from_user.id)
+    async def click(data):
+        query = MagicMock(spec=CallbackQuery)
+        query.message, query.from_user, query.data, query.id = msg, msg.from_user, 'a:'+data, 'offline-price'
+        query.answer = AsyncMock()
+        await bot_admin.on_callback(query, state, bot)
+        return query
+    await click(f"price:{seed['product']}:M:1")
+    msg.text = '27000'
+    await bot_admin.on_message(msg, state, bot)
+    async with factory() as db:
+        assert (await db.scalar(select(m.Variant))).price == 25000
+    assert not (await click('yes')).answer.call_args.kwargs.get('show_alert')
+    async with factory() as db:
+        assert (await db.scalar(select(m.Variant))).price == 27000
+    assert (await click('yes')).answer.call_args.kwargs['show_alert']
+    assert (await click('price')).answer.call_args.kwargs['show_alert']
+    msg.chat.type = 'group'
+    assert (await click('home')).answer.call_args.kwargs['show_alert']
+
+
+@pytest.mark.parametrize('receipt_type', ['image', 'pdf'])
+async def test_admin_actual_receipt_location_and_payment_confirmation(client, seed, factory, monkeypatch, receipt_type):
+    monkeypatch.setattr(bot_admin, 'SessionFactory', factory)
+    msg, state, bot = message('/admin'), context(), AsyncMock(spec=Bot)
+    msg.chat.id = msg.from_user.id
+    msg.edit_text, msg.answer_location = AsyncMock(), AsyncMock()
+    async with factory.begin() as db:
+        token = await telegram_admin.issue(db, 'admin')
+        await telegram_admin.redeem(db, token, msg.from_user.id)
+        setting = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == 'CARD_TRANSFER'))
+        setting.active, setting.card_number = True, '8600000000000000'
+    await login(client, 'customer')
+    order = await create_order(client, seed, method='CARD_TRANSFER', fulfillment='DELIVERY')
+    buffer = io.BytesIO()
+    if receipt_type == 'pdf':
+        writer = PdfWriter()
+        writer.add_blank_page(width=100, height=100)
+        writer.write(buffer)
+    else:
+        Image.new('RGB', (30, 30), 'white').save(buffer, 'PNG')
+    response = await client.post(f"/api/v1/payments/{order['payment_id']}/receipts", files={'file': ('synthetic-receipt', buffer.getvalue(), 'application/octet-stream')})
+    assert response.status_code == 200, response.text
+    async def click(data):
+        query = MagicMock(spec=CallbackQuery)
+        query.message, query.from_user, query.data, query.id = msg, msg.from_user, 'a:'+data, 'offline-payment'
+        query.answer = AsyncMock()
+        await bot_admin.on_callback(query, state, bot)
+        assert not query.answer.call_args.kwargs.get('show_alert'), query.answer.call_args
+    await click('location:'+order['id'])
+    msg.answer_location.assert_awaited_once_with(latitude=41.31, longitude=69.28)
+    await click('receipt:'+response.json()['id'])
+    send = msg.answer_document if receipt_type == 'pdf' else msg.answer_photo
+    assert send.call_args.args[0].path.is_file()
+    assert '35 000' in send.call_args.kwargs['caption']
+    await click(f"approve:{order['payment_id']}:2")
+    async with factory() as db:
+        assert (await db.get(m.Payment, order['payment_id'])).status == 'PENDING_VERIFICATION'
+    await click('yes')
+    async with factory() as db:
+        payment = await db.get(m.Payment, order['payment_id'])
+        assert payment.status == 'PAID' and payment.amount == 35000 and payment.verifier_id == seed['admin']

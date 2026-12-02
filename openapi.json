@@ -17475,7 +17475,7 @@
             "maximum": 1000000000.0,
             "minimum": 0.0,
             "title": "Delivery Fee",
-            "default": 10000
+            "default": 0
           },
           "minimum_order": {
             "type": "integer",
@@ -17569,7 +17569,7 @@
             "maximum": 1000000000.0,
             "minimum": 0.0,
             "title": "Delivery Fee",
-            "default": 10000
+            "default": 0
           },
           "minimum_order": {
             "type": "integer",
@@ -17658,7 +17658,7 @@
             "maximum": 1000000000.0,
             "minimum": 0.0,
             "title": "Delivery Fee",
-            "default": 10000
+            "default": 0
           },
           "minimum_order": {
             "type": "integer",
@@ -17775,6 +17775,13 @@
       },
       "CartItemIn": {
         "properties": {
+          "flavor": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Flavor",
+            "default": "Klassik"
+          },
           "product_id": {
             "type": "string",
             "title": "Product Id"
@@ -17843,6 +17850,13 @@
             "format": "date-time",
             "title": "Created At"
           },
+          "flavor": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Flavor",
+            "default": "Klassik"
+          },
           "product_id": {
             "type": "string",
             "title": "Product Id"
@@ -17905,6 +17919,13 @@
             "type": "integer",
             "minimum": 1.0,
             "title": "Version"
+          },
+          "flavor": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Flavor",
+            "default": "Klassik"
           },
           "product_id": {
             "type": "string",
@@ -18697,6 +18718,18 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "order_surcharge": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Surcharge",
+            "default": 0
           },
           "number": {
             "type": "string",
@@ -19598,6 +19631,11 @@
       },
       "PricedItem": {
         "properties": {
+          "flavor": {
+            "type": "string",
+            "title": "Flavor",
+            "default": "Klassik"
+          },
           "product_id": {
             "type": "string",
             "title": "Product Id"
@@ -19706,13 +19744,27 @@
               3
             ]
           },
+          "flavors": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Flavors",
+            "default": [
+              "Klassik"
+            ]
+          },
           "variants": {
             "items": {
               "$ref": "#/components/schemas/VariantIn"
             },
             "type": "array",
-            "maxItems": 3,
-            "minItems": 1,
+            "maxItems": 4,
+            "minItems": 0,
             "title": "Variants"
           }
         },
@@ -19795,13 +19847,27 @@
               3
             ]
           },
+          "flavors": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Flavors",
+            "default": [
+              "Klassik"
+            ]
+          },
           "variants": {
             "items": {
               "$ref": "#/components/schemas/VariantIn"
             },
             "type": "array",
-            "maxItems": 3,
-            "minItems": 1,
+            "maxItems": 4,
+            "minItems": 0,
             "title": "Variants"
           },
           "image_url": {
@@ -19890,13 +19956,27 @@
               3
             ]
           },
+          "flavors": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Flavors",
+            "default": [
+              "Klassik"
+            ]
+          },
           "variants": {
             "items": {
               "$ref": "#/components/schemas/VariantIn"
             },
             "type": "array",
-            "maxItems": 3,
-            "minItems": 1,
+            "maxItems": 4,
+            "minItems": 0,
             "title": "Variants"
           }
         },
@@ -20122,6 +20202,11 @@
       },
       "Quote": {
         "properties": {
+          "order_surcharge": {
+            "type": "integer",
+            "title": "Order Surcharge",
+            "default": 10000
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/PricedItem"

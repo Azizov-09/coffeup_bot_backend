@@ -113,7 +113,7 @@ async def test_offline_bot_receipt_upload_uses_shared_payment_service(seed, fact
         setting = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == "CARD_TRANSFER"))
         setting.active, setting.recipient, setting.card_number = True, "Synthetic test", "0000000000000000"
         await db.flush()
-        payload = s.Checkout(branch_id=seed["branch"], fulfillment="PICKUP", payment_method="CARD_TRANSFER", expected_total=25000, items=[s.CartItemIn(product_id=seed["product"], size="M")])
+        payload = s.Checkout(branch_id=seed["branch"], fulfillment="PICKUP", payment_method="CARD_TRANSFER", expected_total=35000, items=[s.CartItemIn(product_id=seed["product"], size="M")])
         order = await orders.checkout(db, user, payload, "offline-bot-receipt-key")
         payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == order.id))
         pid = payment.id

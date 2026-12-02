@@ -1,3 +1,7 @@
+from html import escape
+from html.parser import HTMLParser
+
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 
 MENU_ITEMS = [
@@ -18,6 +22,54 @@ def normalize_menu_text(text: str) -> str:
 
 def money(amount: int) -> str:
     return f"{amount:,}".replace(",", " ") + " so‘m"
+
+
+def html_pages(text: str, limit: int = 3900) -> list[str]:
+    """Split our HTML templates without cutting escaped text or formatting tags."""
+    class Pages(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.pages: list[str] = []
+            self.tags: list[str] = []
+            self.part = ""
+
+        def handle_starttag(self, tag, attrs):
+            self.tags.append(tag)
+            self.part += self.get_starttag_text() or f"<{tag}>"
+
+        def handle_endtag(self, tag):
+            self.part += f"</{tag}>"
+            self.tags.pop()
+
+        def handle_data(self, data):
+            for char in data:
+                encoded = escape(char, quote=False)
+                closing = "".join(f"</{tag}>" for tag in reversed(self.tags))
+                if len(self.part) + len(encoded) + len(closing) > limit:
+                    self.pages.append(self.part + closing)
+                    self.part = "".join(f"<{tag}>" for tag in self.tags)
+                self.part += encoded
+
+    parser = Pages()
+    parser.feed(text)
+    parser.close()
+    return parser.pages + [parser.part]
+
+
+async def send_styled(method, *args, reply_markup: InlineKeyboardMarkup, **kwargs):
+    """Retry older Bot API servers with the same actions and ordinary buttons."""
+    try:
+        return await method(*args, reply_markup=reply_markup, **kwargs)
+    except TelegramBadRequest as exc:
+        if "style" not in str(exc).lower() or not any(
+            getattr(button, "style", None) for row in reply_markup.inline_keyboard for button in row
+        ):
+            raise
+        plain = reply_markup.model_dump(exclude_none=True)
+        for row in plain["inline_keyboard"]:
+            for button in row:
+                button.pop("style", None)
+        return await method(*args, reply_markup=InlineKeyboardMarkup.model_validate(plain), **kwargs)
 
 
 def button(label: str, data: str) -> InlineKeyboardButton:

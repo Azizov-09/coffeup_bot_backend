@@ -67,7 +67,7 @@ async def validate(file: UploadFile, images_only: bool = False) -> tuple[bytes, 
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(data)) as im:
-                require(im.format in {"JPEG", "PNG"}, "INVALID_IMAGE", "Faqat JPEG yoki PNG qabul qilinadi", 415)
+                require(im.format in ({"JPEG", "PNG", "WEBP"} if images_only else {"JPEG", "PNG"}), "INVALID_IMAGE", "Rasm formati qabul qilinmaydi", 415)
                 require(im.width <= 8000 and im.height <= 8000 and im.width * im.height <= 16_000_000, "IMAGE_TOO_LARGE", "Rasm o‘lchami katta", 413)
                 fmt = im.format
                 im.verify()

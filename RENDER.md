@@ -46,6 +46,31 @@ Qo'shimcha haqiqiy admin yaratish (parol interaktiv so'raladi):
 python -m app.hosting cli create-admin --login another_admin
 ```
 
+## Haqiqiy katalog va Telegram administratorni ulash
+
+Haqiqiy katalogni avval ko‘rib, so‘ng bir marta import qiling:
+
+```sh
+python -m app.hosting cli seed-dev --real --allow-production --dry-run
+python -m app.hosting cli seed-dev --real --allow-production
+```
+
+Takroriy import mavjud admin tahrirlarini saqlaydi. Narxi noma’lum 13 mahsulot qoralamada qoladi. `SEED_REAL_CATALOG=true` har startupda shu xavfsiz importni aniq yoqadi; odatiy qiymati `false`. Productionda demo cleanup rad etiladi. Katalog illyustratsiyalari Docker image bilan keladi va `/var/data/coffeeup/files`ga ko‘chiriladi.
+
+Boshlang‘ich `admin` hisobini Telegramga ulash uchun Render Shell:
+
+```sh
+python -m app.hosting cli link-admin-telegram --login admin --bot-username coffeup_bot
+```
+
+Chiqqan bir martalik havolani faqat tegishli admin o‘z shaxsiy Telegram hisobida ochsin. Havola 10 daqiqa amal qiladi. Bot `/admin`ga username bilan vakolat bermaydi; ulangan numeric Telegram ID va joriy faol ADMIN roli kerak. Revocation:
+
+```sh
+python -m app.hosting cli unlink-admin-telegram --login admin
+```
+
+`PUBLIC_FRONTEND_URL`ga mavjud web dashboardning haqiqiy HTTPS URLini qo‘ying. Noto‘g‘ri yoki bo‘sh URLda tugma yashiriladi. Yangi buyurtma, chek, support va yakunlangan buyurtma xabarnomalari admin menyusida alohida sozlanadi. Yangi buyurtmalar uchun 10 000 UZS ustama bir marta qo‘llanadi; yetkazish va taksi mijoz uchun bepul, eski buyurtma/to‘lovlar qayta hisoblanmaydi.
+
 ## Frontend ulash
 
 Frontend HTTPS orqali ishlasin. `COOKIE_SECURE=true`, `ENVIRONMENT=production` saqlanadi. Sessiya cookie'si `SameSite=Strict`: frontend bilan API uchun bir saytga tegishli HTTPS domenlar (masalan `coffeeup.uz` va `api.coffeeup.uz`) yoki bir originli API proxy kerak. Faqat CORS ro'yxatini o'zgartirish turli saytlardagi cookie cheklovini yechmaydi. Frontend fayllari ushbu tayyorlashda o'zgartirilmagan.

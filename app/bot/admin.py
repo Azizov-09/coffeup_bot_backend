@@ -1,0 +1,419 @@
+"""Private administrator UI over the existing catalog, orders, payments and reporting services."""
+import io
+from datetime import datetime, timedelta
+from html import escape
+from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
+
+from aiogram import F, Router
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.filters import Filter
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from fastapi import UploadFile
+from sqlalchemy import func, select
+
+from app.bot.ui import html_pages, money, send_styled
+from app.core.config import settings
+from app.core.errors import DomainError, require
+from app.db import models as m
+from app.db.session import SessionFactory
+from app.modules import admin, catalog, files, orders, payments, reports, telegram_admin
+from app.modules import schemas as s
+from app.modules.common import get
+
+router = Router(name="administrator")
+TZ = ZoneInfo("Asia/Tashkent")
+STATUSES = {"NEW": "🔔 Yangi", "ACCEPTED": "✅ Qabul qilindi", "PREPARING": "👨‍🍳 Tayyorlanmoqda", "READY": "🟢 Tayyor", "DELIVERING": "🚚 Yetkazilmoqda", "COMPLETED": "✅ Yakunlandi", "CANCELLED": "❌ Bekor qilindi"}
+HOME = [[("🏠 Bosh menyu", "home")]]
+
+
+def keyboard(rows):
+    buttons = []
+    for row in rows:
+        cells = []
+        for label, value in row:
+            style = "danger" if value.startswith(("cancel", "reject", "unlink")) else "success" if value.startswith(("accept", "complete", "approve", "confirm-cash", "yes")) else "primary"
+            data = {"text": label, "url" if value.startswith("https://") else "callback_data": value if value.startswith("https://") else "a:"+value}
+            if "style" in InlineKeyboardButton.model_fields:
+                data["style"] = style
+            cells.append(InlineKeyboardButton(**data))
+        buttons.append(cells)
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+async def display(message: Message, text: str, rows, edit=False):
+    markup = keyboard(rows)
+    pages = html_pages(text)
+    if len(pages) > 1:
+        edit = False
+    for page in pages[:-1]:
+        await message.answer(page, parse_mode="HTML")
+    text = pages[-1]
+    if edit and message.text:
+        try:
+            await send_styled(message.edit_text, text, parse_mode="HTML", reply_markup=markup)
+            return
+        except TelegramBadRequest as exc:
+            if "message is not modified" in str(exc).lower():
+                return
+            if "can't be edited" not in str(exc).lower() and "not found" not in str(exc).lower():
+                raise
+    await send_styled(message.answer, text, parse_mode="HTML", reply_markup=markup)
+
+
+async def dashboard(db, actor):
+    today = datetime.now(TZ).date()
+    summary = await reports.execute("summary", db, actor, date_from=today, date_to=today)
+    new = await db.scalar(select(func.count()).select_from(m.Order).where(m.Order.status == "NEW"))
+    pending = await db.scalar(select(func.count()).select_from(m.Payment).where(m.Payment.status == "PENDING_VERIFICATION"))
+    completed = await db.scalar(reports.date_filters(select(func.count()).select_from(m.Order).where(m.Order.status == "COMPLETED"), m.Order, today, today))
+    text = f"<b>☕ COFFEEUP | ADMIN</b>\n\nAssalomu alaykum, {escape(actor.name)}!\n\n<b>📊 Bugungi ko‘rsatkichlar</b>\n💰 Tushum: <b>{money(summary['collected_revenue'])}</b>\n📦 Buyurtmalar: {summary['orders']} ta\n🔔 Yangi: {new} ta\n🧾 Tekshirilmagan to‘lovlar: {pending} ta\n✅ Yakunlangan: {completed} ta"
+    rows = [[(f"🔔 Yangi buyurtmalar ({new})", "list:NEW:0")], [("📦 Faol buyurtmalar", "list:ACTIVE:0"), (f"🧾 To‘lovlar ({pending})", "payments:0")], [("☕ Mahsulotlar", "products:0"), ("👥 Mijozlar", "customers:0")], [("📊 Statistika", "stats:today"), ("✅ Yakunlangan", "list:COMPLETED:0")], [("💬 Murojaatlar", "support:0"), ("⚙️ Sozlamalar", "settings")], [("🔄 Yangilash", "home")]]
+    url = settings().public_frontend_url
+    parsed = urlparse(url)
+    if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
+        rows.insert(-1, [("🌐 Web boshqaruv paneli", url)])
+    return text, rows
+
+
+async def order_card(db, actor, identity):
+    order = await get(db, m.Order, identity)
+    await orders.access(db, actor, order)
+    customer = await get(db, m.User, order.customer_id)
+    branch = await get(db, m.Branch, order.branch_id)
+    payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == order.id))
+    items = (await db.scalars(select(m.OrderItem).where(m.OrderItem.order_id == order.id).order_by(m.OrderItem.id))).all()
+    lines = [f"<b>📦 {escape(order.number)}</b> · {STATUSES[order.status]}", order.created_at.astimezone(TZ).strftime("%d.%m.%Y %H:%M"), f"\n👤 {escape(customer.name)} · {escape(customer.phone or 'Telefon yo‘q')}", f"🏪 {escape(branch.name)}", "\n<b>🛍 Buyurtma tarkibi</b>"]
+    for item in items:
+        snap = item.snapshot
+        options = ", ".join(escape(o['name']) for o in snap.get('options', []))
+        lines.append(f"{escape(snap['name'])} × {item.quantity} · {escape(snap['size'])} · {escape(snap.get('flavor', 'Klassik'))}\n{escape(snap['temperature'])} · Shakar: {snap['sugar']} · {options}\n{money(item.unit_price*item.quantity)}")
+    address = order.address_snapshot or {}
+    lines.extend([f"\n🚚 {'Yetkazib berish' if order.fulfillment == 'DELIVERY' else 'Olib ketish'}", escape(address.get('address', '')), f"Izoh: {escape(order.notes)}", f"\nMahsulotlar: {money(order.subtotal)}", f"📦 Buyurtma ustamasi: {money(order.order_surcharge)}", f"🚚 Yetkazish: {'BEPUL' if order.delivery_fee == 0 else money(order.delivery_fee)}", f"Chegirma: {money(order.discount)} · Bonus: {money(order.bonus_spent)}", f"<b>💰 Jami: {money(order.total)}</b>"])
+    rows = []
+    if payment:
+        lines.append(f"💳 {escape(payment.method)} · {escape(payment.status)}")
+        rows.append([("🧾 To‘lov va chek", "payment:"+payment.id)])
+        receipt = await db.scalar(select(m.Receipt).where(m.Receipt.payment_id == payment.id).order_by(m.Receipt.created_at.desc()).limit(1))
+        if receipt:
+            rows.append([("🧾 Chekni ko‘rish", "receipt:"+receipt.id)])
+    actions = {"ACCEPTED": ("Qabul qilish", "accept"), "PREPARING": ("Tayyorlash", "start-preparation"), "READY": ("Tayyor", "mark-ready"), "DELIVERING": ("Yetkazish", "dispatch"), "COMPLETED": ("Yakunlash", "complete"), "CANCELLED": ("Bekor qilish", "cancel")}
+    for target in sorted(orders.TRANSITIONS[order.status]):
+        if target == "PREPARING" and payment and payment.method != "CASH" and payment.status != "PAID":
+            continue
+        if target == "DELIVERING" and order.fulfillment != "DELIVERY":
+            continue
+        if target == "COMPLETED" and (not payment or payment.status != "PAID" or order.status != ("DELIVERING" if order.fulfillment == "DELIVERY" else "READY")):
+            continue
+        if target == "CANCELLED" and payment and payment.status == "PAID":
+            continue
+        label, action = actions[target]
+        rows.append([(label, f"{action}:{order.id}:{order.version}")])
+    if address.get("latitude") is not None and address.get("longitude") is not None:
+        rows.append([("📍 GPS lokatsiya", "location:"+order.id), ("🗺 Xaritani ochish", f"https://www.google.com/maps/search/?api=1&query={address['latitude']},{address['longitude']}")])
+    if customer.phone:
+        rows.append([("📞 Mijoz bilan bog‘lanish", "contact:"+customer.id)])
+    rows += HOME
+    return "\n".join(lines), rows
+
+
+async def payment_card(db, actor, identity):
+    payment = await get(db, m.Payment, identity)
+    order = await payments.access(db, actor, payment)
+    receipt = await db.scalar(select(m.Receipt).where(m.Receipt.payment_id == payment.id).order_by(m.Receipt.created_at.desc()).limit(1))
+    text = f"<b>🧾 TO‘LOVNI TEKSHIRISH</b>\n\n📦 {escape(order.number)}\n💳 {payment.method} · {payment.status}\n💰 Kutilayotgan summa: <b>{money(payment.amount)}</b>\n\nPul haqiqatan hisobga kelganini tekshiring."
+    rows = []
+    if receipt:
+        text += f"\nChek vaqti: {receipt.created_at.astimezone(TZ):%d.%m.%Y %H:%M}\nOCR: {escape(str(receipt.ocr))[:800]}"
+        rows.append([("🧾 Chekni ochish", "receipt:"+receipt.id)])
+    if payment.status == "PENDING_VERIFICATION":
+        rows.append([("✅ Tasdiqlash", f"approve:{payment.id}:{payment.version}"), ("❌ Rad etish", f"reject:{payment.id}:{payment.version}")])
+    if payment.method == "CASH" and payment.status == "UNPAID" and order.status not in {"CANCELLED", "COMPLETED"}:
+        rows.append([("✅ Naqd olindi", f"confirm-cash:{payment.id}:{payment.version}")])
+    rows += [[("📦 Buyurtma", "order:"+order.id)]] + HOME
+    return text, rows
+
+
+class AdminMessage(Filter):
+    async def __call__(self, message: Message):
+        if not message.from_user:
+            return False
+        text = message.text or ""
+        if text.startswith(("/admin", "/start admin_")):
+            return True
+        async with SessionFactory() as db:
+            return bool(await db.scalar(select(m.User.id).where(m.User.telegram_id == message.from_user.id, m.User.role == "ADMIN")))
+
+
+@router.message(AdminMessage())
+async def on_message(message: Message, state: FSMContext, bot):
+    if not message.from_user or message.chat.type != "private" or message.chat.id != message.from_user.id:
+        return
+    try:
+        result: tuple[str, list]
+        text = (message.text or "").strip()
+        async with SessionFactory.begin() as db:
+            if text.startswith("/start admin_"):
+                actor = await telegram_admin.redeem(db, text.split("admin_", 1)[1], message.from_user.id)
+                await state.clear()
+            else:
+                actor = await telegram_admin.principal(db, message.from_user.id)
+            data = await state.get_data()
+            current = await state.get_state()
+            if text.startswith(("/start", "/admin", "/cancel")):
+                await state.clear()
+                result = await dashboard(db, actor)
+            elif current == "admin_reason":
+                require(1 <= len(text) <= 1000, "REASON_REQUIRED", "Sababni yozing (1–1000 belgi)")
+                await state.update_data(reason=text)
+                result = (f"<b>Amalni tasdiqlaysizmi?</b>\nSabab: {escape(text)}", [[("✅ Tasdiqlash", "yes"), ("⬅️ Bekor qilish", "home")]])
+                await state.set_state("admin_confirm")
+            elif current == "admin_price":
+                require(text.isdecimal() and 0 < int(text) <= 1_000_000_000, "INVALID_PRICE", "Butun so‘mda narx yozing")
+                await state.update_data(new_price=int(text))
+                await state.set_state("admin_confirm")
+                result = (f"Narxni {money(int(text))} qilishni tasdiqlang", [[("✅ Tasdiqlash", "yes")]]+HOME)
+            elif current == "admin_search":
+                await state.update_data(customer_search=text[:120])
+                result = await customer_list(db, actor, 0, text[:120])
+            elif current == "admin_reply":
+                require(0 < len(text) <= 4000, "INVALID_TEXT", "Javobni yozing")
+                support = await get(db, m.Support, data["support_id"])
+                await admin.execute("support", "reply", db, actor, id=support.id, body=s.Reply(version=data["version"], text=text))
+                await state.clear()
+                result = ("✅ Javob saqlandi", HOME)
+            elif current == "admin_photo" and (message.photo or message.document):
+                media = message.photo[-1] if message.photo else message.document
+                require(media is not None and media.file_size is not None and media.file_size <= files.MAX_BYTES, "UPLOAD_TOO_LARGE", "Rasm 8 MiB dan oshmasin")
+                assert media is not None
+                buffer = io.BytesIO()
+                await bot.download(media.file_id, destination=buffer)
+                buffer.seek(0)
+                await catalog.execute("products", "image", db, actor, id=data["product_id"], file=UploadFile(buffer, filename="product-image"), version=data["version"])
+                await state.clear()
+                result = ("✅ Mahsulot rasmi yangilandi", HOME)
+            else:
+                result = await dashboard(db, actor)
+        await display(message, *result)
+    except DomainError as exc:
+        await message.answer(escape(exc.message), parse_mode="HTML")
+
+
+async def customer_list(db, actor, page, search=""):
+    stmt = select(m.User).where(m.User.role == "CUSTOMER")
+    if search:
+        stmt = stmt.where(m.User.name.ilike("%"+search+"%") | m.User.phone.ilike("%"+search+"%"))
+    entities = (await db.scalars(stmt.order_by(m.User.created_at.desc(), m.User.id).offset(page*8).limit(9))).all()
+    rows = [[(p.name[:60], "customer:"+p.id)] for p in entities[:8]]
+    prefix = "searchpage" if search else "customers"
+    if page:
+        rows.append([("⬅️ Oldingi", f"{prefix}:{page-1}")])
+    if len(entities) > 8:
+        rows.append([("➡️ Keyingi", f"{prefix}:{page+1}")])
+    rows += [[("🔎 Qidirish", "search")]]+HOME
+    return "<b>👥 Mijozlar</b>"+("\nMijoz topilmadi" if not entities else ""), rows
+
+
+@router.callback_query(F.data.startswith("a:"))
+async def on_callback(query: CallbackQuery, state: FSMContext, bot):
+    if not isinstance(query.message, Message) or query.message.chat.type != "private" or query.message.chat.id != query.from_user.id:
+        await query.answer("Faqat shaxsiy chatda", show_alert=True)
+        return
+    try:
+        result: tuple[str, list]
+        parts = (query.data or "")[2:].split(":")
+        action = parts[0]
+        message = query.message
+        async with SessionFactory.begin() as db:
+            actor = await telegram_admin.principal(db, query.from_user.id)
+            if action == "home":
+                await state.clear()
+                result = await dashboard(db, actor)
+            elif action == "list":
+                status, page = parts[1], int(parts[2])
+                stmt = orders.visible_orders(actor)
+                stmt = stmt.where(m.Order.status.notin_(["COMPLETED", "CANCELLED"])) if status == "ACTIVE" else stmt.where(m.Order.status == status)
+                entities = (await db.scalars(stmt.order_by(m.Order.created_at.desc(), m.Order.id).offset(page*8).limit(9))).all()
+                rows = [[(p.number+" · "+money(p.total), "order:"+p.id)] for p in entities[:8]]
+                if page:
+                    rows.append([("⬅️ Oldingi", f"list:{status}:{page-1}")])
+                if len(entities) > 8:
+                    rows.append([("➡️ Keyingi", f"list:{status}:{page+1}")])
+                result = ("<b>📦 Buyurtmalar</b>"+("\nHozircha buyurtma yo‘q" if not entities else ""), rows+HOME)
+            elif action == "order":
+                result = await order_card(db, actor, parts[1])
+            elif action == "location":
+                order = await get(db, m.Order, parts[1])
+                await orders.access(db, actor, order)
+                address = order.address_snapshot or {}
+                require(address.get("latitude") is not None and address.get("longitude") is not None, "LOCATION_UNAVAILABLE", "GPS mavjud emas")
+                await message.answer_location(latitude=address["latitude"], longitude=address["longitude"])
+                result = await order_card(db, actor, order.id)
+            elif action == "payment":
+                result = await payment_card(db, actor, parts[1])
+            elif action == "payments":
+                page = int(parts[1])
+                entities = (await db.scalars(select(m.Payment).where(m.Payment.status.in_(["PENDING_VERIFICATION", "UNPAID"])).order_by(m.Payment.created_at.desc(), m.Payment.id).offset(page*8).limit(9))).all()
+                rows = [[(money(p.amount)+" · "+p.status, "payment:"+p.id)] for p in entities[:8]]
+                if page:
+                    rows.append([("⬅️ Oldingi", f"payments:{page-1}")])
+                if len(entities) > 8:
+                    rows.append([("➡️ Keyingi", f"payments:{page+1}")])
+                result = ("<b>🧾 To‘lovlar</b>"+("\nTo‘lov yo‘q" if not entities else ""), rows+HOME)
+            elif action == "receipt":
+                receipt = await get(db, m.Receipt, parts[1])
+                payment = await get(db, m.Payment, receipt.payment_id)
+                await payments.access(db, actor, payment)
+                send = message.answer_photo if receipt.content_type.startswith("image/") else message.answer_document
+                await send(FSInputFile(files.resolve(receipt.path)), caption="Haqiqiy chek · "+money(payment.amount))
+                result = await payment_card(db, actor, payment.id)
+            elif action in orders.ACTIONS or action in {"approve", "reject", "confirm-cash"}:
+                identity, version = parts[1], int(parts[2])
+                await state.set_data({"action": action, "identity": identity, "version": version, "owner": actor.id})
+                await state.set_state("admin_reason" if action in {"cancel", "reject"} else "admin_confirm")
+                result = ("Sababni yozing" if action in {"cancel", "reject"} else "<b>Amalni tasdiqlang.</b>\nTo‘lov bo‘lsa, mablag‘ haqiqatan olinganini tekshiring.", HOME if action in {"cancel", "reject"} else [[("✅ Tasdiqlash", "yes")]]+HOME)
+            elif action == "yes":
+                data = await state.get_data()
+                require(await state.get_state() == "admin_confirm" and data.get("owner") == actor.id, "CONFIRM_EXPIRED", "Amalni qayta tanlang")
+                operation = data["action"]
+                if operation in orders.ACTIONS:
+                    entity = await orders.transition(db, actor, data["identity"], operation, s.Action(version=data["version"], reason=data.get("reason", "")))
+                    result = await order_card(db, actor, entity.id)
+                elif operation in {"approve", "reject", "confirm-cash"}:
+                    payment = await get(db, m.Payment, data["identity"])
+                    await payments.act(db, actor, payment.id, operation, s.PaymentAction(version=data["version"], reason=data.get("reason", ""), amount=payment.amount), "telegram-"+query.id)
+                    result = await payment_card(db, actor, payment.id)
+                elif operation == "price":
+                    product = await get(db, m.Product, data["identity"])
+                    payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
+                    variants = payload["variants"]
+                    if not variants:
+                        variants = [{"size": "M", "price": data["new_price"]}]
+                    else:
+                        for variant in variants:
+                            if variant["size"] == data["size"]:
+                                variant["price"] = data["new_price"]
+                    body = s.ProductPatch(**{k: payload[k] for k in s.ProductIn.model_fields if k != "variants"}, variants=variants, version=data["version"])
+                    await catalog.execute("products", "update", db, actor, id=product.id, body=body)
+                    result = ("✅ Narx yangilandi. Faollashtirish alohida bajariladi.", HOME)
+                elif operation == "unlink":
+                    assert actor.login is not None
+                    await telegram_admin.unlink(db, actor.login)
+                    result = ("🔐 Telegram admin ulanishi bekor qilindi", [])
+                else:
+                    require(False, "INVALID_ACTION", "Amal mavjud emas")
+                await state.clear()
+            elif action == "products":
+                page = int(parts[1])
+                entities = (await db.scalars(select(m.Product).order_by(m.Product.name, m.Product.id).offset(page*8).limit(9))).all()
+                rows = [[(("🟢 " if p.active else "⚪ ")+p.name, "product:"+p.id)] for p in entities[:8]]
+                if page:
+                    rows.append([("⬅️ Oldingi", f"products:{page-1}")])
+                if len(entities) > 8:
+                    rows.append([("➡️ Keyingi", f"products:{page+1}")])
+                result = ("<b>☕ Mahsulotlar</b>", rows+HOME)
+            elif action == "product":
+                product = await get(db, m.Product, parts[1])
+                payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
+                text = f"<b>☕ {escape(product.name)}</b>\n{escape(product.description)}\n{'Faol' if product.active else 'Qoralama / o‘chirilgan'}\nTa’mlar: {escape(', '.join(product.flavors))}"
+                rows = []
+                for variant in payload['variants']:
+                    size, price = variant['size'], variant['price']
+                    rows.append([(f"{size}: {money(price)} · Tahrirlash", f"price:{product.id}:{size}:{product.version}")])
+                if not payload['variants']:
+                    text += "\nNarx tasdiqlanmagan"
+                    rows.append([("Narx belgilash", f"price:{product.id}:U:{product.version}")])
+                rows += [[("O‘chirish" if product.active else "Faollashtirish", f"toggle:{product.id}:{product.version}")], [("📷 Rasmni almashtirish", f"photo:{product.id}:{product.version}")]]+HOME
+                if product.image_path:
+                    await message.answer_photo(FSInputFile(files.resolve(product.image_path)), caption=escape(product.name), parse_mode="HTML")
+                result = (text, rows)
+            elif action in {"price", "photo", "toggle"}:
+                product = await get(db, m.Product, parts[1])
+                if action == "toggle":
+                    payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
+                    body = s.ProductPatch(**{k: payload[k] for k in s.ProductIn.model_fields if k != "active"}, active=not product.active, version=int(parts[2]))
+                    await catalog.execute("products", "update", db, actor, id=product.id, body=body)
+                    result = ("✅ Mahsulot holati yangilandi", HOME)
+                else:
+                    await state.set_data({"owner": actor.id, "action": "price", "identity": product.id, "product_id": product.id, "size": parts[2] if action == "price" else "M", "version": int(parts[3] if action == "price" else parts[2])})
+                    await state.set_state("admin_price" if action == "price" else "admin_photo")
+                    result = ("Narxni butun so‘mda yozing" if action == "price" else "Yangi mahsulot rasmini yuboring", HOME)
+            elif action in {"customers", "searchpage"}:
+                data = await state.get_data()
+                result = await customer_list(db, actor, int(parts[1]), data.get("customer_search", "") if action == "searchpage" else "")
+            elif action == "search":
+                await state.set_state("admin_search")
+                result = ("Mijoz ismi yoki telefonini yozing", HOME)
+            elif action == "customer":
+                customer = await get(db, m.User, parts[1])
+                require(customer.role == "CUSTOMER", "INVALID_CUSTOMER", "Mijozni tanlang")
+                page = int(parts[2]) if len(parts) > 2 else 0
+                entities = (await db.scalars(select(m.Order).where(m.Order.customer_id == customer.id).order_by(m.Order.created_at.desc(), m.Order.id).offset(page*8).limit(9))).all()
+                rows = [[(p.number, "order:"+p.id)] for p in entities[:8]]
+                if page:
+                    rows.append([("⬅️ Oldingi", f"customer:{customer.id}:{page-1}")])
+                if len(entities) > 8:
+                    rows.append([("➡️ Keyingi", f"customer:{customer.id}:{page+1}")])
+                result = (f"<b>👤 {escape(customer.name)}</b>\n📞 {escape(customer.phone or 'Telefon yo‘q')}", rows+HOME)
+            elif action == "contact":
+                customer = await get(db, m.User, parts[1])
+                require(customer.role == "CUSTOMER" and bool(customer.phone), "CONTACT_UNAVAILABLE", "Telefon mavjud emas")
+                await message.answer_contact(phone_number=customer.phone, first_name=customer.name[:100])
+                result = ("📞 Mijoz kontakti", HOME)
+            elif action == "support":
+                page = int(parts[1])
+                entities = (await db.scalars(select(m.Support).where(m.Support.closed.is_(False)).order_by(m.Support.created_at.desc(), m.Support.id).offset(page*8).limit(9))).all()
+                rows = [[(p.text[:55], "ticket:"+p.id)] for p in entities[:8]]
+                if page:
+                    rows.append([("⬅️ Oldingi", f"support:{page-1}")])
+                if len(entities) > 8:
+                    rows.append([("➡️ Keyingi", f"support:{page+1}")])
+                result = ("<b>💬 Ochiq murojaatlar</b>"+("\nMurojaat yo‘q" if not entities else ""), rows+HOME)
+            elif action in {"ticket", "reply", "close"}:
+                entity = await get(db, m.Support, parts[1])
+                if action == "reply":
+                    await state.set_data({"support_id": entity.id, "version": entity.version})
+                    await state.set_state("admin_reply")
+                    result = ("Mijozga javob yozing", HOME)
+                elif action == "close":
+                    await admin.execute("support", "close", db, actor, id=entity.id, body=s.Version(version=int(parts[2])))
+                    result = ("✅ Murojaat yopildi", HOME)
+                else:
+                    result = (f"<b>💬 Murojaat</b>\n{escape(entity.text)}\n{escape(str(entity.replies))[:2000]}", [[("Javob berish", "reply:"+entity.id), ("Yopish", f"close:{entity.id}:{entity.version}")]]+HOME)
+            elif action == "stats":
+                today = datetime.now(TZ).date()
+                period = parts[1]
+                start = today-timedelta(days={"today": 0, "yesterday": 1, "week": 6, "month": 29}[period])
+                end = start if period == "yesterday" else today
+                summary = await reports.execute("summary", db, actor, date_from=start, date_to=end)
+                products = await reports.execute("products", db, actor, date_from=start, date_to=end)
+                text = f"<b>📊 COFFEEUP | HISOBOT</b>\n{start:%d.%m.%Y} – {end:%d.%m.%Y}\n\nTushum: {money(summary['collected_revenue'])}\nQaytarilgan: {money(summary['refunded'])}\nTasdiqlanmagan: {money(summary['unpaid'])}\nBuyurtmalar: {summary['orders']}\n\n<b>Ko‘p sotilgan mahsulotlar</b>"
+                for row in sorted(products, key=lambda p: p['orders'], reverse=True)[:5]:
+                    product = await get(db, m.Product, row['key'])
+                    text += f"\n{escape(product.name)}: {row['orders']} buyurtma"
+                selected = reports.date_filters(select(m.Order.id), m.Order, start, end)
+                for status, count in (await db.execute(select(m.Order.status, func.count()).where(m.Order.id.in_(selected)).group_by(m.Order.status))).all():
+                    text += f"\n{STATUSES[status]}: {count}"
+                for method, amount in (await db.execute(select(m.Payment.method, func.sum(m.Payment.amount)).where(m.Payment.order_id.in_(selected), m.Payment.status == 'PAID').group_by(m.Payment.method))).all():
+                    text += f"\n{method}: {money(int(amount))}"
+                result = (text, [[("Bugun", "stats:today"), ("Kecha", "stats:yesterday")], [("Haftalik", "stats:week"), ("Oylik", "stats:month")]]+HOME)
+            elif action in {"settings", "pref"}:
+                pref = await telegram_admin.preferences(db, actor)
+                if action == "pref":
+                    require(parts[1] in {"new_orders", "receipts", "support", "completed"}, "INVALID_SETTING", "Sozlama mavjud emas")
+                    setattr(pref, parts[1], not getattr(pref, parts[1]))
+                rows = [[(("🟢 " if getattr(pref, key) else "⚪ ")+label, "pref:"+key)] for key, label in [("new_orders", "Yangi buyurtmalar"), ("receipts", "Cheklar"), ("support", "Murojaatlar"), ("completed", "Yakunlanganlar")]]
+                result = ("<b>⚙️ Xabarnoma sozlamalari</b>", rows+[[('🔐 Telegram ulanishini bekor qilish', 'unlink')]]+HOME)
+            elif action == "unlink":
+                await state.set_data({"action": "unlink", "owner": actor.id})
+                await state.set_state("admin_confirm")
+                result = ("Telegram admin ulanishi bekor qilinsinmi?", [[("Tasdiqlash", "yes")]]+HOME)
+            else:
+                require(False, "INVALID_ACTION", "Amal mavjud emas")
+                return
+        await query.answer()
+        await display(message, *result, edit=True)
+    except (DomainError, ValueError, KeyError, IndexError) as exc:
+        text = exc.message if isinstance(exc, DomainError) else "Tanlov eskirgan. /admin orqali qayta oching."
+        await query.answer(text[:180], show_alert=True)

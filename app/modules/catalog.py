@@ -53,10 +53,10 @@ async def execute(resource: str, action: str, db: AsyncSession, actor: m.User | 
         return result
     if action in {"get", "image_file"}:
         entity = await get(db, model, id)
-        require(entity.active, "NOT_FOUND", "Ma’lumot topilmadi", 404)
+        require(entity.active or (actor is not None and actor.role == "ADMIN"), "NOT_FOUND", "Ma’lumot topilmadi", 404)
         if action == "image_file":
             require(bool(entity.image_path), "NOT_FOUND", "Rasm mavjud emas", 404)
-            return FileResponse(files.resolve(entity.image_path), media_type="image/png")
+            return FileResponse(files.resolve(entity.image_path), media_type="image/webp" if entity.image_path.endswith(".webp") else "image/png")
         return await product_out(db, entity) if resource == "products" else entity
     assert actor is not None
     validated = await files.validate(file, images_only=True) if file else None
@@ -84,6 +84,8 @@ async def execute(resource: str, action: str, db: AsyncSession, actor: m.User | 
             entity.active = False
         elif action == "update":
             data = body.model_dump(exclude={"version", "variants"})
+            if resource == "products" and "flavors" not in body.model_fields_set:
+                data.pop("flavors", None)
             await validate_relations(db, resource, data)
             for key, value in data.items():
                 setattr(entity, key, value)

@@ -29,6 +29,7 @@ async def cart_out(db: AsyncSession, user: m.User) -> dict[str, Any]:
 async def validate_item(db: AsyncSession, data: s.CartItemIn) -> None:
     product = await get(db, m.Product, data.product_id)
     require(product.active, "PRODUCT_UNAVAILABLE", "Mahsulot faol emas")
+    require(data.flavor in product.flavors, "INVALID_FLAVOR", "Ta’m mavjud emas")
     variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == product.id, m.Variant.size == data.size))
     require(variant is not None and data.temperature in product.temperatures and data.sugar in product.sugar_levels, "INVALID_COMBINATION", "Tanlov noto‘g‘ri")
     for identity in data.option_ids:
@@ -96,6 +97,10 @@ async def execute(resource: str, action: str, db: AsyncSession, actor: m.User, i
         support = m.Support(user_id=actor.id, text=body.text, replies=[])
         db.add(support)
         await db.flush()
+        for administrator in (await db.scalars(select(m.User).where(m.User.role == "ADMIN", m.User.active.is_(True), m.User.telegram_id.is_not(None)))).all():
+            pref = await db.get(m.AdminPreference, administrator.id)
+            if pref is None or pref.support:
+                db.add(m.Notification(user_id=administrator.id, required_role="ADMIN", text="Yangi murojaat. /admin orqali oching.\n"+body.text[:1000]))
         return support
     raise ValueError(resource)
 
@@ -107,7 +112,7 @@ async def repeat(db: AsyncSession, actor: m.User, identity: str) -> dict[str, An
     items = (await db.scalars(select(m.OrderItem).where(m.OrderItem.order_id == identity))).all()
     additions = []
     for item in items:
-        data = s.CartItemIn(product_id=item.product_id, quantity=item.quantity, size=item.snapshot["size"], temperature=item.snapshot["temperature"], sugar=item.snapshot["sugar"], option_ids=[o["id"] for o in item.snapshot["options"]])
+        data = s.CartItemIn(product_id=item.product_id, quantity=item.quantity, size=item.snapshot["size"], flavor=item.snapshot.get("flavor", "Klassik"), temperature=item.snapshot["temperature"], sugar=item.snapshot["sugar"], option_ids=[o["id"] for o in item.snapshot["options"]])
         await validate_item(db, data)
         additions.append(data)
     await db.execute(delete(m.CartItem).where(m.CartItem.cart_id == target.id))

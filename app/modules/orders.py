@@ -82,6 +82,7 @@ async def price(db: AsyncSession, customer: m.User, data: s.Checkout) -> s.Quote
         category = await get(db, m.Category, product.category_id)
         available = await db.get(m.ProductAvailability, (item.product_id, branch.id))
         require(product.active and category.active and (available is None or available.available), "PRODUCT_UNAVAILABLE", "Mahsulot mavjud emas")
+        require(item.flavor in product.flavors, "INVALID_FLAVOR", "Ta’m mavjud emas")
         require(item.temperature in product.temperatures and item.sugar in product.sugar_levels, "INVALID_COMBINATION", "Mahsulot tanlovlari noto‘g‘ri")
         variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == product.id, m.Variant.size == item.size))
         require(variant is not None, "INVALID_SIZE", "Hajm mavjud emas")
@@ -93,7 +94,7 @@ async def price(db: AsyncSession, customer: m.User, data: s.Checkout) -> s.Quote
             require(option.active and (not option.product_ids or product.id in option.product_ids), "INVALID_OPTION", "Qo‘shimcha mavjud emas")
             unit_price += option.price
             options.append({"id": option.id, "name": option.name, "kind": option.kind, "price": option.price})
-        snapshot = {"name": product.name, "size": item.size, "temperature": item.temperature, "sugar": item.sugar, "options": options}
+        snapshot = {"flavor": item.flavor, "name": product.name, "size": item.size, "temperature": item.temperature, "sugar": item.sugar, "options": options}
         lines.append(s.PricedItem(product_id=product.id, quantity=item.quantity, unit_price=unit_price, **snapshot))
         subtotal += unit_price * item.quantity
     require(subtotal >= branch.minimum_order, "MINIMUM_ORDER", "Minimal buyurtma summasiga yetmadi")
@@ -105,7 +106,7 @@ async def price(db: AsyncSession, customer: m.User, data: s.Checkout) -> s.Quote
         if data.address.latitude is not None and data.address.longitude is not None:
             km = distance(branch.latitude, branch.longitude, data.address.latitude, data.address.longitude)
             require(km <= branch.delivery_radius_km, "OUTSIDE_DELIVERY_AREA", "Yetkazib berish hududidan tashqarida")
-        delivery_fee = branch.delivery_fee
+        delivery_fee = 0  # Customer delivery and taxi fees are always free.
     discount = 0
     if data.promo_code:
         promo = await db.scalar(select(m.Promo).where(m.Promo.code == data.promo_code.upper()))
@@ -115,18 +116,19 @@ async def price(db: AsyncSession, customer: m.User, data: s.Checkout) -> s.Quote
         require(promo.active and promo.expires_at > m.now() and promo.uses < promo.usage_limit and (uses or 0) < promo.per_customer_limit and subtotal >= promo.minimum_order, "PROMO_INVALID", "Promokod shartlari bajarilmadi")
         discount = min(subtotal, promo.value if promo.kind == "FIXED" else subtotal * promo.value // 100)
     require(data.bonus_spend <= customer.bonus_balance, "BONUS_INSUFFICIENT", "Bonus yetarli emas")
-    total = subtotal + delivery_fee - discount - data.bonus_spend
+    order_surcharge = 10000
+    total = subtotal + order_surcharge + delivery_fee - discount - data.bonus_spend
     require(total > 0, "INVALID_TOTAL", "To‘lov summasi musbat bo‘lishi kerak")
-    return s.Quote(items=lines, subtotal=subtotal, delivery_fee=delivery_fee, discount=discount, bonus_spent=data.bonus_spend, total=total, straight_line_km=round(km, 2) if km is not None else None)
+    return s.Quote(order_surcharge=order_surcharge, items=lines, subtotal=subtotal, delivery_fee=delivery_fee, discount=discount, bonus_spent=data.bonus_spend, total=total, straight_line_km=round(km, 2) if km is not None else None)
 
 
 async def notify(db: AsyncSession, order: m.Order, message: str) -> None:
     if db.info.get("suppress_notifications"):
         return
     targets = {order.customer_id}
-    targets.update((await db.scalars(select(m.User.id).where(m.User.active.is_(True), m.User.role.in_(["ADMIN", "OPERATOR", "BARISTA"]), m.User.id.in_(select(m.Assignment.user_id).where(m.Assignment.branch_id == order.branch_id))))).all())
+    targets.update((await db.scalars(select(m.User.id).where(m.User.active.is_(True), ((m.User.role == "ADMIN") | (m.User.role.in_(["OPERATOR", "BARISTA"]) & m.User.id.in_(select(m.Assignment.user_id).where(m.Assignment.branch_id == order.branch_id))))))).all())
     for target in targets:
-        db.add(m.Notification(user_id=target, text=f"Buyurtma {order.number}: {message}"))
+        db.add(m.Notification(user_id=target, order_id=order.id, text=f"Buyurtma {order.number}: {message}"))
 
 
 async def checkout(db: AsyncSession, actor: m.User, data: s.Checkout, key: str) -> m.Order:
@@ -146,7 +148,7 @@ async def checkout(db: AsyncSession, actor: m.User, data: s.Checkout, key: str) 
         assert setting is not None
         require(bool(setting.card_number) if data.payment_method == "CARD_TRANSFER" else bool(setting.qr_path), "PAYMENT_UNAVAILABLE", "To‘lov rekvizitlari mavjud emas", 409)
         destination = {"recipient": setting.recipient, "card_number": setting.card_number, "qr_path": setting.qr_path}
-    order = m.Order(number="CU-" + m.uid().replace("-", "")[:20].upper(), customer_id=customer.id, branch_id=data.branch_id, fulfillment=data.fulfillment, address_snapshot=data.address.model_dump() if data.address and data.fulfillment == "DELIVERY" else None, subtotal=quoted.subtotal, delivery_fee=quoted.delivery_fee, discount=quoted.discount, bonus_spent=quoted.bonus_spent, total=quoted.total, notes=data.notes, idempotency_key=key, request_hash=hashed)
+    order = m.Order(number="CU-" + m.uid().replace("-", "")[:20].upper(), customer_id=customer.id, branch_id=data.branch_id, fulfillment=data.fulfillment, address_snapshot=data.address.model_dump() if data.address and data.fulfillment == "DELIVERY" else None, subtotal=quoted.subtotal, order_surcharge=quoted.order_surcharge, delivery_fee=quoted.delivery_fee, discount=quoted.discount, bonus_spent=quoted.bonus_spent, total=quoted.total, notes=data.notes, idempotency_key=key, request_hash=hashed)
     db.add(order)
     await db.flush()
     for line in quoted.items:
@@ -244,7 +246,7 @@ async def serialize(db: AsyncSession, actor: m.User, order: m.Order) -> dict[str
     payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == order.id))
     result.update(payment_id=payment.id if payment else None, payment_status=payment.status if payment else None, items=[s.OrderItemOut.model_validate(i).model_dump() for i in items])
     if actor.role == "BARISTA":
-        for key in ("customer_id", "address_snapshot", "subtotal", "delivery_fee", "discount", "bonus_spent", "total", "payment_id", "payment_status"):
+        for key in ("customer_id", "address_snapshot", "subtotal", "order_surcharge", "delivery_fee", "discount", "bonus_spent", "total", "payment_id", "payment_status"):
             result[key] = None
         result["notes"] = ""
         for item in result["items"]:

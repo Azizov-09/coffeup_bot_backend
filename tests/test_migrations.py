@@ -3,11 +3,12 @@ import secrets
 import subprocess
 import sys
 
-from sqlalchemy import text
+from sqlalchemy import MetaData, Table, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import settings
+from app.db import models as m
 
 
 async def test_fresh_postgresql_upgrade_downgrade_upgrade():
@@ -27,6 +28,24 @@ async def test_fresh_postgresql_upgrade_downgrade_upgrade():
         async with engine.connect() as connection:
             assert await connection.scalar(text("SELECT count(*) FROM users")) == 0
             assert await connection.scalar(text("SELECT count(*) FROM payment_settings WHERE active")) == 0
+        # Upgrade a real old-format order without rewriting any financial data.
+        result = subprocess.run([sys.executable, "-m", "alembic", "downgrade", "20261201_seeders"], env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout+result.stderr
+        async with engine.begin() as connection:
+            customer_id, branch_id, order_id = m.uid(), m.uid(), m.uid()
+            await connection.execute(m.User.__table__.insert().values(id=customer_id, name="Synthetic legacy customer"))
+            await connection.execute(m.Branch.__table__.insert().values(id=branch_id, name="Legacy branch", address="Test", latitude=41, longitude=69))
+            legacy = await connection.run_sync(lambda sync: Table("orders", MetaData(), autoload_with=sync))
+            await connection.execute(legacy.insert().values(id=order_id, created_at=m.now(), version=1, number="LEGACY-MIGRATION", customer_id=customer_id, branch_id=branch_id, status="COMPLETED", fulfillment="DELIVERY", subtotal=25000, delivery_fee=7000, discount=2000, bonus_spent=1000, total=29000, notes="Synthetic historical snapshot", estimated_minutes=15, idempotency_key="legacy-migration", request_hash="0"*64))
+            await connection.execute(m.Payment.__table__.insert().values(order_id=order_id, method="CASH", status="PAID", amount=29000))
+            old_order = await connection.scalar(text("SELECT to_jsonb(o) FROM orders o"))
+            old_payment = await connection.scalar(text("SELECT to_jsonb(p) FROM payments p"))
+        result = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout+result.stderr
+        async with engine.connect() as connection:
+            assert await connection.scalar(text("SELECT to_jsonb(o) - 'order_surcharge' FROM orders o")) == old_order
+            assert await connection.scalar(text("SELECT order_surcharge FROM orders")) == 0
+            assert await connection.scalar(text("SELECT to_jsonb(p) FROM payments p")) == old_payment
         await engine.dispose()
     finally:
         async with admin.connect() as connection:

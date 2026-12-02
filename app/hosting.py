@@ -137,6 +137,10 @@ async def main(cli_arguments: Sequence[str] = ()) -> int:
         if await process.wait():
             raise RuntimeError("Database initialization failed; services were not started")
     del initialization
+    if runtime.get("SEED_REAL_CATALOG", "").lower() == "true":
+        process = await spawn([sys.executable, "-m", "app.cli", "seed-dev", "--real", "--allow-production"], runtime, drop_privileges=True)
+        if await process.wait():
+            raise RuntimeError("Explicit real catalog seed failed")
     LOG.info("Database ready; starting API and optional bot as uid %s", UID)
     return await supervise(children, runtime, drop_privileges=True)
 

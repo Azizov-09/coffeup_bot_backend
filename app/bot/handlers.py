@@ -1,6 +1,7 @@
 """Telegram transport: collect choices, call the same application services as HTTP."""
 import io
 import secrets
+from html import escape
 from typing import Any
 
 from aiogram import Bot, Router
@@ -16,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.bot.services import customer
-from app.bot.ui import CONTACT, LOCATION, MENU, inline, money, normalize_menu_text
+from app.bot.ui import CONTACT, LOCATION, MENU, html_pages, inline, money, normalize_menu_text
 from app.core.errors import DomainError, require
 from app.db import models as m
 from app.db.session import SessionFactory
@@ -42,7 +43,7 @@ async def show_products(message: Message, category_id: str | None = None, page: 
         else:
             category = await get(db, m.Category, category_id)
             require(category.active, "UNAVAILABLE", "Kategoriya faol emas")
-            products = (await db.scalars(select(m.Product).where(m.Product.category_id == category_id, m.Product.active.is_(True)).order_by(m.Product.name, m.Product.id).offset(page*15).limit(16))).all()
+            products = (await db.scalars(select(m.Product).where(m.Product.category_id == category_id, m.Product.active.is_(True), m.Product.id.in_(select(m.Variant.product_id))).order_by(m.Product.name, m.Product.id).offset(page*15).limit(16))).all()
             rows = [[(p.name, "product:"+p.id)] for p in products[:15]]
             if len(products) > 15:
                 rows.append([("Keyingi", f"page:{category_id}:{page+1}")])
@@ -261,26 +262,27 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                 product = await get(db, m.Product, value)
                 require(product.active, "UNAVAILABLE", "Mahsulot faol emas")
                 variants = (await db.scalars(select(m.Variant).where(m.Variant.product_id == value).order_by(m.Variant.price))).all()
-                sizes = {"S": "Kichik", "M": "O‘rtacha", "L": "Katta"}
+                require(bool(variants), "UNPRICED_PRODUCT", "Narx hali tasdiqlanmagan")
+                sizes = {"S": "Kichik", "M": "O‘rtacha", "L": "Katta", "U": "Bir porsiya"}
                 rows = [[(f"{sizes.get(v.size, v.size)} · {v.size} — {money(v.price)}", "size:"+v.size)] for v in variants]
-                patch: dict[str, Any] = {"product_id": value, "option_ids": [], "edit_item": edit.id if edit else None, "edit_version": edit.version if edit else None, "quantity": edit.quantity if edit else 1}
-                title = "☕ "+product.name+"\n\n"+product.description+"\n\n🥤 O‘lchamni tanlang:"
+                patch: dict[str, Any] = {"product_id": value, "flavor": edit.flavor if edit else product.flavors[0], "option_ids": [], "edit_item": edit.id if edit else None, "edit_version": edit.version if edit else None, "quantity": edit.quantity if edit else 1}
+                title = "<b>☕ "+escape(product.name)+"</b>\n\n"+escape(product.description)+"\n\n🥤 Porsiya yoki o‘lchamni tanlang:"
                 image_path = product.image_path
                 favorite = await db.get(m.Favorite, (user.id, product.id))
                 rows.append([("Sevimlilardan olish" if favorite else "Sevimlilarga qo‘shish", "fav:"+product.id)])
                 rows.append([("Menyuga qaytish", "categories"), ("Savat", "cart")])
             await state.update_data(**patch)
             if image_path:
-                await message.answer_photo(FSInputFile(files.resolve(image_path)), caption=title[:1024], reply_markup=inline(rows))
+                await message.answer_photo(FSInputFile(files.resolve(image_path)), caption=html_pages(title, 1000)[0], parse_mode="HTML", reply_markup=inline(rows))
             else:
-                await message.answer(title, reply_markup=inline(rows))
+                await message.answer(title, parse_mode="HTML", reply_markup=inline(rows))
         elif action == "fav":
             async with SessionFactory.begin() as db:
                 user = await customer(db, sender.id, sender.full_name)
                 exists = await db.get(m.Favorite, (user.id, value))
                 await customers.execute("favorites", "remove" if exists else "add", db, user, id=value)
             await message.answer("Sevimlilar yangilandi")
-        elif action in {"size", "temp", "sugar", "option", "add"}:
+        elif action in {"size", "temp", "flavor", "sugar", "option", "add"}:
             require(bool(data.get("product_id")), "SELECTION_EXPIRED", "Mahsulotni qayta tanlang")
             async with SessionFactory.begin() as db:
                 user = await customer(db, sender.id, sender.full_name)
@@ -290,7 +292,14 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                     rows = [[("Issiq" if t == "HOT" else "Sovuq", "temp:"+t)] for t in product.temperatures]
                     text = "🌡 Ichimlik qanday bo‘lsin?\n\n🔥 Issiq yoki 🧊 sovuq — tanlov sizdan!"
                 elif action == "temp":
+                    require(value in product.temperatures, "INVALID_TEMPERATURE", "Harorat mavjud emas")
                     await state.update_data(temperature=value)
+                    rows = [[(flavor, "flavor:"+str(index))] for index, flavor in enumerate(product.flavors)]
+                    text = "☕ Ta’mni tanlang:"
+                elif action == "flavor":
+                    index = int(value)
+                    require(0 <= index < len(product.flavors), "INVALID_FLAVOR", "Ta’m mavjud emas")
+                    await state.update_data(flavor=product.flavors[index])
                     rows = [[(str(sugar), "sugar:"+str(sugar))] for sugar in product.sugar_levels]
                     text = "🍬 Qancha shakar qo‘shamiz?"
                 elif action in {"sugar", "option"}:
@@ -308,6 +317,7 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                     text = "✨ Kofengizga yana nima qo‘shamiz?\n\nIstasangiz qo‘shimcha tanlang yoki savatga o‘ting."
                 else:
                     item_data = {key: data[key] for key in ("product_id", "size", "temperature", "sugar", "option_ids", "quantity")}
+                    item_data["flavor"] = data.get("flavor", "Klassik")
                     if data.get("edit_item"):
                         await customers.execute("cart", "update", db, user, id=data["edit_item"], body=s.CartItemPatch(**item_data, version=data["edit_version"]))
                     else:
@@ -372,7 +382,7 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                 quote = await orders.price(db, user, body)
             # Freeze the exact confirmed payload, not a mutable cart reference.
             await state.update_data(expected_total=quote.total, checkout_payload={**body.model_dump(mode="json"), "expected_total": quote.total}, checkout_key=secrets.token_urlsafe(24))
-            await message.answer(f"🧾 Buyurtmangiz hisobi\n\n☕ Mahsulotlar: {money(quote.subtotal)}\n🛵 Yetkazish: {money(quote.delivery_fee)}\n🏷 Chegirma: {money(quote.discount)}\n🎁 Bonus: {money(quote.bonus_spent)}\n\n💰 Jami: {money(quote.total)}\n\nHammasi to‘g‘rimi? Buyurtmani tasdiqlang 👇", reply_markup=inline([[('Buyurtmani tasdiqlash', 'confirm')]]))
+            await message.answer(f"🛒 <b>BUYURTMANGIZ</b>\n\n☕ Mahsulotlar: {money(quote.subtotal)}\n📦 Buyurtma ustamasi: {money(quote.order_surcharge)}\n🚚 Yetkazib berish: BEPUL\n🏷 Chegirma: {money(quote.discount)}\n🎁 Bonus: {money(quote.bonus_spent)}\n\n💰 <b>Jami: {money(quote.total)}</b>", parse_mode="HTML", reply_markup=inline([[('Buyurtmani tasdiqlash', 'confirm')]]))
         elif action == "confirm":
             require(bool(data.get("checkout_payload")), "QUOTE_EXPIRED", "Hisobni qayta oling")
             async with SessionFactory.begin() as db:

@@ -119,10 +119,13 @@ class ProductIn(Schema):
     active: bool = True
     temperatures: list[Literal["HOT", "COLD"]] = Field(default=["HOT", "COLD"], min_length=1, max_length=2)
     sugar_levels: list[Annotated[int, Field(ge=0, le=5)]] = Field(default=[0, 1, 2, 3], min_length=1, max_length=6)
-    variants: list[VariantIn] = Field(min_length=1, max_length=3)
+    flavors: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(default=["Klassik"], min_length=1, max_length=20)
+    variants: list[VariantIn] = Field(min_length=0, max_length=4)
 
     @model_validator(mode="after")
     def unique_sizes(self) -> "ProductIn":
+        if self.active and not self.variants:
+            raise ValueError("Active products require a confirmed price")
         if len({v.size for v in self.variants}) != len(self.variants):
             raise ValueError("Sizes must be unique")
         return self
@@ -161,7 +164,7 @@ class BranchIn(Schema):
     opens_at: str = Field(default="08:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     closes_at: str = Field(default="23:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     delivery_radius_km: float = Field(default=8, gt=0, le=100, allow_inf_nan=False)
-    delivery_fee: Money = 10000
+    delivery_fee: Money = 0
     minimum_order: Money = 0
     active: bool = True
 
@@ -202,6 +205,7 @@ class AddressOut(AddressIn, Record):
 
 
 class CartItemIn(Schema):
+    flavor: str = Field(default="Klassik", min_length=1, max_length=80)
     product_id: str
     size: Literal["S", "M", "L"]
     temperature: Literal["HOT", "COLD"] = "HOT"
@@ -248,6 +252,7 @@ class Checkout(Schema):
 
 
 class PricedItem(Schema):
+    flavor: str = "Klassik"
     product_id: str
     name: str
     size: str
@@ -259,6 +264,7 @@ class PricedItem(Schema):
 
 
 class Quote(Schema):
+    order_surcharge: int = 10000
     items: list[PricedItem]
     subtotal: int
     delivery_fee: int
@@ -282,6 +288,7 @@ class OrderItemOut(Schema):
 
 
 class OrderOut(Record):
+    order_surcharge: int | None = 0
     number: str
     customer_id: str | None
     branch_id: str

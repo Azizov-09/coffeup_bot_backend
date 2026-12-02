@@ -1,0 +1,316 @@
+{
+  "source": "Actual COFFEEUP printed menu supplied by the business owner",
+  "language": "uz-UZ",
+  "currency": "UZS",
+  "categories": [
+    {
+      "slug": "hot-coffee",
+      "name": "Issiq kofelar",
+      "sort_order": 1
+    },
+    {
+      "slug": "cold-coffee",
+      "name": "Muzli kofelar",
+      "sort_order": 2
+    },
+    {
+      "slug": "milkshakes",
+      "name": "Kokteyllar",
+      "sort_order": 3
+    },
+    {
+      "slug": "mojitos",
+      "name": "Moxitolar",
+      "sort_order": 4
+    },
+    {
+      "slug": "desserts",
+      "name": "Desertlar",
+      "sort_order": 5
+    },
+    {
+      "slug": "tea",
+      "name": "Choylar",
+      "sort_order": 6
+    }
+  ],
+  "products": [
+    {
+      "slug": "milkshake",
+      "category": "milkshakes",
+      "name": "Sutli kokteyl",
+      "description": "Sutli salqin kokteyl.",
+      "menu_price_candidates": [
+        20000,
+        25000
+      ],
+      "pricing_status": "VARIANT_MAPPING_REQUIRED",
+      "temperature": [
+        "COLD"
+      ],
+      "image_search": "Vanilla milkshake in glass cafe product photography",
+      "image_filename": "milkshake.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "chocolate-milkshake",
+      "category": "milkshakes",
+      "name": "Shokoladli kokteyl",
+      "description": "Shokoladli salqin kokteyl.",
+      "menu_price_candidates": [
+        20000,
+        25000
+      ],
+      "pricing_status": "VARIANT_MAPPING_REQUIRED",
+      "temperature": [
+        "COLD"
+      ],
+      "image_search": "Chocolate milkshake in glass cafe product photography",
+      "image_filename": "chocolate-milkshake.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "mojito",
+      "category": "mojitos",
+      "name": "Moxito",
+      "description": "Salqin moxito ichimligi.",
+      "price": 25000,
+      "pricing_status": "CONFIRMED",
+      "temperature": [
+        "COLD"
+      ],
+      "image_search": "Refreshing mint lime mojito glass cafe photography",
+      "image_filename": "mojito.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "americano",
+      "category": "hot-coffee",
+      "name": "Amerikano",
+      "description": "Klassik qora kofe.",
+      "menu_price_candidates": [
+        20000,
+        25000
+      ],
+      "pricing_status": "VARIANT_MAPPING_REQUIRED",
+      "temperature": [
+        "HOT",
+        "COLD"
+      ],
+      "image_search": "Hot americano black coffee in ceramic cup",
+      "image_filename": "americano.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "latte",
+      "category": "hot-coffee",
+      "name": "Latte",
+      "description": "Espresso va sut asosidagi kofe.",
+      "menu_price_candidates": [
+        20000,
+        25000
+      ],
+      "pricing_status": "VARIANT_MAPPING_REQUIRED",
+      "flavors": [
+        "Klassik",
+        "Karamel",
+        "Vanil"
+      ],
+      "temperature": [
+        "HOT"
+      ],
+      "image_search": "Hot latte coffee in transparent glass cafe photography",
+      "image_filename": "latte.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "cappuccino",
+      "category": "hot-coffee",
+      "name": "Kapuchino",
+      "description": "Sut ko'pigi bilan tayyorlanadigan kofe.",
+      "menu_price_candidates": [
+        20000,
+        25000
+      ],
+      "pricing_status": "VARIANT_MAPPING_REQUIRED",
+      "flavors": [
+        "Klassik",
+        "Karamel",
+        "Vanil"
+      ],
+      "temperature": [
+        "HOT"
+      ],
+      "image_search": "Cappuccino latte art ceramic cup premium cafe photography",
+      "image_filename": "cappuccino.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "iced-latte",
+      "category": "cold-coffee",
+      "name": "Ays latte",
+      "description": "Muz va sut bilan tayyorlanadigan salqin kofe.",
+      "price": 25000,
+      "pricing_status": "CONFIRMED",
+      "flavors": [
+        "Klassik",
+        "Karamel",
+        "Vanil"
+      ],
+      "temperature": [
+        "COLD"
+      ],
+      "image_search": "Iced latte coffee in tall glass premium cafe photography",
+      "image_filename": "iced-latte.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "espresso",
+      "category": "hot-coffee",
+      "name": "Espresso",
+      "description": "Quyuq va xushbo'y kofe.",
+      "price": 20000,
+      "pricing_status": "CONFIRMED",
+      "flavors": [
+        "Klassik",
+        "Amerikana"
+      ],
+      "temperature": [
+        "HOT"
+      ],
+      "image_search": "Espresso coffee in small ceramic cup",
+      "image_filename": "espresso.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "medovik",
+      "category": "desserts",
+      "name": "Medovik",
+      "description": "Asalli qatlamli tort.",
+      "menu_price_candidates": [
+        10000,
+        15000
+      ],
+      "pricing_status": "INDIVIDUAL_PRICE_REQUIRED",
+      "image_search": "Medovik honey layer cake slice",
+      "image_filename": "medovik.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "brownie",
+      "category": "desserts",
+      "name": "Brauni",
+      "description": "Shokoladli desert.",
+      "menu_price_candidates": [
+        10000,
+        15000
+      ],
+      "pricing_status": "INDIVIDUAL_PRICE_REQUIRED",
+      "image_search": "Chocolate brownie dessert",
+      "image_filename": "brownie.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "croissant",
+      "category": "desserts",
+      "name": "Kruasan",
+      "description": "Qatlamli pishiriq.",
+      "menu_price_candidates": [
+        10000,
+        15000
+      ],
+      "pricing_status": "INDIVIDUAL_PRICE_REQUIRED",
+      "image_search": "Golden butter croissant bakery photography",
+      "image_filename": "croissant.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "pie",
+      "category": "desserts",
+      "name": "Pirog",
+      "description": "Pirog deserti.",
+      "menu_price_candidates": [
+        10000,
+        15000
+      ],
+      "pricing_status": "INDIVIDUAL_PRICE_REQUIRED",
+      "image_search": "Cafe pie dessert slice",
+      "image_filename": "pie.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "baklava",
+      "category": "desserts",
+      "name": "Paxlava",
+      "description": "Qatlamli sharqona shirinlik.",
+      "menu_price_candidates": [
+        10000,
+        15000
+      ],
+      "pricing_status": "INDIVIDUAL_PRICE_REQUIRED",
+      "image_search": "Traditional pistachio baklava dessert",
+      "image_filename": "baklava.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "choco-fruit",
+      "category": "desserts",
+      "name": "Choco Fruit",
+      "description": "Shokoladli mevali desert.",
+      "price": null,
+      "pricing_status": "PRICE_REQUIRED",
+      "image_search": "Fresh fruit bowl with chocolate drizzle dessert",
+      "image_filename": "choco-fruit.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "bardak-tea",
+      "category": "tea",
+      "name": "Bardak choy",
+      "description": "Stakanda taqdim etiladigan choy.",
+      "price": null,
+      "pricing_status": "PRICE_REQUIRED",
+      "temperature": [
+        "HOT"
+      ],
+      "image_search": "Traditional Turkish tea in glass cup",
+      "image_filename": "bardak-tea.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    },
+    {
+      "slug": "lemon-tea",
+      "category": "tea",
+      "name": "Limon choy",
+      "description": "Limonli choy.",
+      "price": null,
+      "pricing_status": "PRICE_REQUIRED",
+      "temperature": [
+        "HOT"
+      ],
+      "image_search": "Hot lemon tea in transparent glass cup",
+      "image_filename": "lemon-tea.webp",
+      "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
+      "image_usage": "No external photograph copied; not an actual COFFEEUP product photo"
+    }
+  ],
+  "image_policy": {
+    "source": "AI-generated illustrative product photos; not verified COFFEEUP photographs",
+    "usage": "Generated for this project; no third-party reference photos downloaded",
+    "missing_images": "Reported explicitly; no remote hotlinks"
+  }
+}

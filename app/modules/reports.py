@@ -45,7 +45,7 @@ async def execute(action: str, db: AsyncSession, actor: m.User, **kwargs: Any) -
         if action == "products":
             items = (await db.scalars(select(m.OrderItem).where(m.OrderItem.order_id == order.id).order_by(m.OrderItem.id))).all()
             # Allocate discount/bonus proportionally; last line gets rounding remainder.
-            net_products = max(0, order.total - order.delivery_fee)
+            net_products = max(0, order.total - order.delivery_fee - order.order_surcharge)
             remaining = net_products
             seen: set[str] = set()
             for index, item in enumerate(items):

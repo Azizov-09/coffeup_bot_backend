@@ -24,7 +24,7 @@ async def test_promo_and_bonus_atomicity_cancellation(client, seed, factory):
         db.add(m.Promo(code="ONCE", kind="PERCENT", value=10, usage_limit=1, per_customer_limit=1, expires_at=m.now()+timedelta(days=1)))
     await login(client, "customer")
     body = checkout_data(seed)
-    body.update(promo_code="ONCE", bonus_spend=3000, expected_total=19500)
+    body.update(promo_code="ONCE", bonus_spend=3000, expected_total=29500)
     async def create(key):
         return await client.post("/api/v1/orders", json=body, headers={"Idempotency-Key": key})
     responses = await asyncio.gather(create("promo-checkout-01"), create("promo-checkout-02"))
@@ -45,20 +45,20 @@ async def test_refund_reverses_paid_completed_rewards_once(client, seed, factory
     await login(client, "customer")
     order = await create_order(client, seed)
     await login(client, "operator")
-    paid = await client.post(f"/api/v1/payments/{order['payment_id']}/confirm-cash", json={"version": 1, "amount": 25000}, headers={"Idempotency-Key": "refund-cash-key"})
+    paid = await client.post(f"/api/v1/payments/{order['payment_id']}/confirm-cash", json={"version": 1, "amount": 35000}, headers={"Idempotency-Key": "refund-cash-key"})
     assert paid.status_code == 200, paid.text
     for action in ("accept", "start-preparation", "mark-ready", "complete"):
         response = await client.post(f"/api/v1/orders/{order['id']}/{action}", json={"version": order["version"]})
         assert response.status_code == 200, response.text
         order = response.json()
     await login(client, "admin")
-    assert (await client.get("/api/v1/reports/summary")).json()["collected_revenue"] == 25000
-    payload = {"version": paid.json()["version"], "amount": 25000, "reason": "Actual manual refund recorded"}
+    assert (await client.get("/api/v1/reports/summary")).json()["collected_revenue"] == 35000
+    payload = {"version": paid.json()["version"], "amount": 35000, "reason": "Actual manual refund recorded"}
     first = await client.post(f"/api/v1/payments/{order['payment_id']}/refund", json=payload, headers={"Idempotency-Key": "refund-payment-key"})
     second = await client.post(f"/api/v1/payments/{order['payment_id']}/refund", json=payload, headers={"Idempotency-Key": "refund-payment-key"})
     assert first.status_code == second.status_code == 200, first.text
     report = (await client.get("/api/v1/reports/summary")).json()
-    assert report["collected_revenue"] == 0 and report["refunded"] == 25000
+    assert report["collected_revenue"] == 0 and report["refunded"] == 35000
     async with factory() as db:
         assert (await db.get(m.User, seed["customer"])).bonus_balance == 0
         assert (await db.get(m.User, seed["customer2"])).bonus_balance == 0
@@ -141,7 +141,7 @@ async def test_parallel_bonus_spend_cannot_reuse_stale_balance(client, seed, fac
         db.add(m.BonusTransaction(user_id=user.id, amount=2000, reason="TEST_FIXTURE"))
     await login(client, "customer")
     body = checkout_data(seed)
-    body.update(bonus_spend=2000, expected_total=23000)
+    body.update(bonus_spend=2000, expected_total=33000)
     async def checkout(key):
         return await client.post("/api/v1/orders", json=body, headers={"Idempotency-Key": key})
     replies = await asyncio.gather(checkout("bonus-concurrency-01"), checkout("bonus-concurrency-02"))

@@ -92,7 +92,13 @@ async def run(args) -> None:
             require(password == getpass.getpass("Confirm password: "), "PASSWORD_MISMATCH", "Parollar bir xil emas")
             await admin(args.login, args.name, password)
         elif args.command == "seed-dev":
-            await seed()
+            if args.real:
+                from app.seeders.real import run as real_seed
+                result = await real_seed(dry_run=args.dry_run, update=args.update, archive_demo=args.archive_demo, allow_production=args.allow_production)
+                print(json.dumps(result, ensure_ascii=True, indent=2))
+            else:
+                require(not any((args.dry_run, args.update, args.archive_demo, args.allow_production)), "REAL_CATALOG_REQUIRED", "Bu parametrlar --real bilan ishlaydi")
+                await seed()
         elif args.command == "seed-acceptance":
             await seed_acceptance()
         elif args.command == "provision-db":
@@ -106,6 +112,18 @@ async def run(args) -> None:
         elif args.command == "refresh-demo-menu":
             from app.demo import refresh_menu
             await refresh_menu()
+        elif args.command in {"link-admin-telegram", "unlink-admin-telegram"}:
+            from app.modules import telegram_admin
+            async with SessionFactory.begin() as db:
+                if args.command == "link-admin-telegram":
+                    token = await telegram_admin.issue(db, args.login)
+                else:
+                    await telegram_admin.unlink(db, args.login)
+            if args.command == "link-admin-telegram":
+                print("Single-use link expires in 10 minutes. Open only in your private bot chat:")
+                print(f"https://t.me/{args.bot_username}?start=admin_{token}")
+            else:
+                print("Administrator Telegram access revoked.")
     finally:
         await engine.dispose()
 
@@ -116,11 +134,18 @@ if __name__ == "__main__":
     create = commands.add_parser("create-admin")
     create.add_argument("--login", required=True)
     create.add_argument("--name", default="Administrator")
-    commands.add_parser("seed-dev")
+    real_parser = commands.add_parser("seed-dev")
+    for flag in ("real", "dry-run", "update", "archive-demo", "allow-production"):
+        real_parser.add_argument("--"+flag, action="store_true")
     for command_name in ("seed-users", "seed-demo"):
         seed_parser = commands.add_parser(command_name)
         seed_parser.add_argument("--credentials-path", type=Path, default=Path(".local/demo-credentials.json"))
     commands.add_parser("seed-acceptance")
     commands.add_parser("provision-db")
     commands.add_parser("refresh-demo-menu")
+    for command_name in ("link-admin-telegram", "unlink-admin-telegram"):
+        link_parser = commands.add_parser(command_name)
+        link_parser.add_argument("--login", required=True)
+        if command_name == "link-admin-telegram":
+            link_parser.add_argument("--bot-username", required=True, type=lambda value: value.lstrip("@"))
     asyncio.run(run(parser.parse_args()))

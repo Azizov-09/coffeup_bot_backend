@@ -77,7 +77,7 @@ class Branch(Entity, Base):
     opens_at: Mapped[str] = mapped_column(String(5), default="08:00")
     closes_at: Mapped[str] = mapped_column(String(5), default="23:00")
     delivery_radius_km: Mapped[float] = mapped_column(default=8.0)
-    delivery_fee: Mapped[int] = mapped_column(Integer, default=10000)
+    delivery_fee: Mapped[int] = mapped_column(Integer, default=0)
     minimum_order: Mapped[int] = mapped_column(Integer, default=0)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     __table_args__ = (CheckConstraint("latitude BETWEEN -90 AND 90"), CheckConstraint("longitude BETWEEN -180 AND 180"), CheckConstraint("delivery_fee >= 0 AND minimum_order >= 0 AND delivery_radius_km > 0"))
@@ -105,6 +105,7 @@ class Product(Entity, Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     temperatures: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["HOT", "COLD"])
     sugar_levels: Mapped[list[int]] = mapped_column(JSON, default=lambda: [0, 1, 2, 3])
+    flavors: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["Klassik"])
 
 
 class Variant(Entity, Base):
@@ -160,6 +161,7 @@ class CartItem(Entity, Base):
     sugar: Mapped[int] = mapped_column(Integer)
     option_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
     quantity: Mapped[int] = mapped_column(Integer)
+    flavor: Mapped[str] = mapped_column(String(80), default="Klassik", server_default="Klassik")
     __table_args__ = (CheckConstraint("quantity BETWEEN 1 AND 99"),)
 
 
@@ -187,6 +189,7 @@ class Order(Entity, Base):
     address_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     subtotal: Mapped[int] = mapped_column(Integer)
     delivery_fee: Mapped[int] = mapped_column(Integer)
+    order_surcharge: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     discount: Mapped[int] = mapped_column(Integer, default=0)
     bonus_spent: Mapped[int] = mapped_column(Integer, default=0)
     total: Mapped[int] = mapped_column(Integer)
@@ -194,7 +197,7 @@ class Order(Entity, Base):
     estimated_minutes: Mapped[int] = mapped_column(Integer, default=15)
     idempotency_key: Mapped[str] = mapped_column(String(100))
     request_hash: Mapped[str] = mapped_column(String(64))
-    __table_args__ = (UniqueConstraint("customer_id", "idempotency_key"), CheckConstraint("subtotal >= 0 AND delivery_fee >= 0 AND discount >= 0 AND bonus_spent >= 0 AND total > 0"), CheckConstraint("total = subtotal + delivery_fee - discount - bonus_spent"), CheckConstraint("status IN ('NEW','ACCEPTED','PREPARING','READY','DELIVERING','COMPLETED','CANCELLED')"), CheckConstraint("fulfillment IN ('DELIVERY','PICKUP')"))
+    __table_args__ = (UniqueConstraint("customer_id", "idempotency_key"), CheckConstraint("subtotal >= 0 AND delivery_fee >= 0 AND discount >= 0 AND bonus_spent >= 0 AND total > 0"), CheckConstraint("order_surcharge >= 0 AND total = subtotal + order_surcharge + delivery_fee - discount - bonus_spent"), CheckConstraint("status IN ('NEW','ACCEPTED','PREPARING','READY','DELIVERING','COMPLETED','CANCELLED')"), CheckConstraint("fulfillment IN ('DELIVERY','PICKUP')"))
 
 
 class OrderItem(Entity, Base):
@@ -316,6 +319,9 @@ class Notification(Entity, Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(String(100))
     campaign_id: Mapped[str | None] = mapped_column(ForeignKey("campaigns.id"))
+    order_id: Mapped[str | None] = mapped_column(ForeignKey("orders.id"))
+    telegram_message_id: Mapped[int | None] = mapped_column(Integer)
+    required_role: Mapped[str | None] = mapped_column(String(16))
     __table_args__ = (UniqueConstraint("campaign_id", "user_id"), Index("ix_notifications_due", "sent_at", "next_attempt"))
 
 
@@ -351,3 +357,20 @@ class SeedRecord(Base):
     __tablename__ = "seed_records"
     key: Mapped[str] = mapped_column(String(100), primary_key=True)
     resource_id: Mapped[str] = mapped_column(String(36))
+
+
+class AdminLink(Entity, Base):
+    __tablename__ = "admin_telegram_links"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class AdminPreference(Base):
+    __tablename__ = "admin_telegram_preferences"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    new_orders: Mapped[bool] = mapped_column(Boolean, default=True)
+    receipts: Mapped[bool] = mapped_column(Boolean, default=True)
+    support: Mapped[bool] = mapped_column(Boolean, default=True)
+    completed: Mapped[bool] = mapped_column(Boolean, default=True)

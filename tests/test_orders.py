@@ -45,7 +45,7 @@ async def test_cash_delivery_lifecycle_and_branch_privacy(client, seed):
 async def test_duplicate_checkout_is_atomic(client, seed, factory):
     await login(client, "customer")
     body = checkout_data(seed)
-    body["expected_total"] = 25000
+    body["expected_total"] = 35000
     async def checkout():
         return await client.post("/api/v1/orders", json=body, headers={"Idempotency-Key": "same-checkout-key"})
     first, second = await asyncio.gather(checkout(), checkout())
@@ -97,7 +97,7 @@ async def test_transfer_receipt_reject_resubmit_concurrent_approval(client, seed
     assert (await client.get(f"/api/v1/receipts/{rid}/file")).status_code == 403
     await login(client, "operator")
     payment = (await client.get(f"/api/v1/payments/{pid}")).json()
-    rejected = await client.post(f"/api/v1/payments/{pid}/reject", json={"version": payment["version"], "amount": 25000, "reason": "Funds not received"}, headers={"Idempotency-Key": "reject-payment-01"})
+    rejected = await client.post(f"/api/v1/payments/{pid}/reject", json={"version": payment["version"], "amount": 35000, "reason": "Funds not received"}, headers={"Idempotency-Key": "reject-payment-01"})
     assert rejected.status_code == 200, rejected.text
     await login(client, "customer")
     assert (await client.post(f"/api/v1/payments/{pid}/receipts", files={"file": ("receipt.png", image, "image/png")})).status_code == 409
@@ -105,7 +105,7 @@ async def test_transfer_receipt_reject_resubmit_concurrent_approval(client, seed
     assert uploaded.status_code == 200, uploaded.text
     await login(client, "operator")
     payment = (await client.get(f"/api/v1/payments/{pid}")).json()
-    data = {"version": payment["version"], "amount": 25000}
+    data = {"version": payment["version"], "amount": 35000}
     async def approve():
         return await client.post(f"/api/v1/payments/{pid}/approve", json=data, headers={"Idempotency-Key": "approve-payment-01"})
     one, two = await asyncio.gather(approve(), approve())

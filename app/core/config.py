@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     allowed_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     bot_token: str = ""
+    public_frontend_url: str = ""
+    seed_real_catalog: bool = False
     tesseract_cmd: str = ""
     storage_path: Path = Path("storage/private")
     session_hours: int = Field(default=12, ge=1, le=168)

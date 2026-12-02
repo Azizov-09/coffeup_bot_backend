@@ -39,6 +39,9 @@ async def test_catalog_crud_archive_and_versions(client, seed):
     assert updated.status_code == 200, updated.text
     assert (await client.patch(f"/api/v1/products/{product['id']}", json=payload)).status_code == 409
     assert (await client.request("DELETE", f"/api/v1/products/{product['id']}", json={"version": updated.json()["version"]})).status_code == 200
+    archived = await client.get(f"/api/v1/products/{product['id']}")
+    assert archived.status_code == 200 and archived.json()["active"] is False
+    await login(client, "customer")
     assert (await client.get(f"/api/v1/products/{product['id']}")).status_code == 404
 
 

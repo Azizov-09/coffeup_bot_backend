@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, Header, Query, Request, Response, 
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import DomainError
 from app.core.security import principal, roles
 from app.db.models import User
 from app.db.session import database
@@ -23,6 +24,11 @@ def register(method: str, path: str, operation: str, response: Any, body: Any = 
         from app.modules.dispatch import execute
         if not public:
             roles(kwargs["actor"], *allowed)
+        elif operation in {"products.get", "products.image_file"} and kwargs["request"].cookies.get("coffeeup_session"):
+            try:
+                kwargs["actor"] = await principal(kwargs["request"], kwargs["db"])
+            except DomainError:
+                pass
         return await execute(operation, **kwargs)
 
     parameters = [inspect.Parameter("request", inspect.Parameter.KEYWORD_ONLY, annotation=Request),

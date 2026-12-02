@@ -161,6 +161,41 @@ Compose alohida migratsiya xizmatini kutadi; baza va yopiq fayllar named volumed
 
 Rasmiy tayanchlar: [FastAPI cookie javoblari](https://fastapi.tiangolo.com/advanced/response-cookies/), [SQLAlchemy async sessiyalari](https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html), [Aiogram polling](https://docs.aiogram.dev/en/latest/dispatcher/dispatcher.html), [uv Docker qo‘llanmasi](https://docs.astral.sh/uv/guides/integration/docker/), [PostgreSQL Windows binarlari](https://www.postgresql.org/download/windows/).
 
+## Haqiqiy katalog, buyurtma narxi va Telegram admin (2026-12-02)
+
+Checkout narxini HTTP API va Telegram bir xil `orders.price` / `orders.checkout` xizmatlari orqali hisoblaydi:
+
+```text
+jami = mahsulotlar + 10 000 so‘m buyurtma ustamasi − chegirma − sarflangan bonus
+yetkazib berish = 0; qo‘shimcha taksi haqi = 0
+```
+
+Ustama butun buyurtmaga bir marta qo‘shiladi; mahsulot, variant va qo‘shimcha narxlari o‘zgarmaydi. Quote va order javoblarida `order_surcharge` alohida keladi. Naqd/karta/QR uchun `Payment.amount` yakuniy summaga teng. Takroriy `Idempotency-Key` mavjud buyurtmani qaytaradi. Tarixiy buyurtmalar migratsiyada `order_surcharge=0` oladi, eski yetkazish/to‘lov summalari saqlanadi. Moliyaviy snapshotlarni DB triggerlari o‘zgartirishdan himoyalaydi. Mahsulotlar hisobotiga ustama mahsulot tushumi sifatida qo‘shilmaydi.
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m app.cli seed-dev --real --dry-run
+.\.venv\Scripts\python.exe -m app.cli seed-dev --real
+```
+
+Manifest: `app/seeders/real_catalog.json`. 6 kategoriya, 16 mahsulot, har biriga 800×800 WebP illyustratsiya mavjud. Rasmlar haqiqiy COFFEEUP mahsulotining tasdiqlangan fotosi emas; manba va foydalanish izohi manifestda yozilgan. Aniq narxli Moxito (25 000), Ays latte (25 000), Espresso (20 000) faol; qolgan 13 mahsulot tasdiqlangan narx kiritilguncha qoralama. M transport kaliti mavjud sxemadagi bitta porsiyani bildiradi, ml hajmini taxmin qilmaydi. Sotuvga chiqarishdan oldin admin narx va mos variantni tasdiqlaydi.
+
+Takroriy seed admin tahrirlarini saqlaydi. `--update` manifest qiymatlarini ataylab qayta qo‘llaydi. `--archive-demo` faqat developmentda barqaror seed identifikatorlari bilan belgilangan eski demo mahsulot/qo‘shimchalarni arxivlaydi; buyurtma va moliyaviy tarixni o‘chirmaydi. Production import faqat `--allow-production` bilan ishlaydi. Render avtomatik importi `SEED_REAL_CATALOG=false` bo‘lganda o‘chiq; rasmlar Docker image ichida kelib, mavjud doimiy media katalogiga nusxalanadi.
+
+Telegram `/admin` menyusi: buyurtmalar va hayot sikli, chek/naqd to‘lovni tasdiqlash, narx va rasm tahriri, mahsulot mavjudligi, mijozlar/qidiruv/tarix, murojaatlar/javoblar, haqiqiy hisobotlar va doimiy xabarnoma sozlamalari. Har callbackda faol ADMIN roli va shaxsiy chat tekshiriladi. To‘lov, narx o‘zgarishi, bekor qilish va ulanishni uzish tasdiq talab qiladi. Chek JPEG/PNG yoki PDF sifatida ochiladi; GPS alohida Telegram lokatsiyasi va xarita tugmasi bilan ko‘rsatiladi. Rangli tugmalarni eski server rad etsa, oddiy tugmalarda ayni amallar qayta yuboriladi. Uzun admin matnlari HTMLni buzmasdan bo‘linadi.
+
+Bir botning o‘zida 4 umumiy transport handleri bor: admin xabar/callback va mijoz xabar/callback. Buyurtma xabarnomalari tranzaksiyadan keyin outbox orqali yuboriladi; keyingi holatlar mavjud admin xabarini tahrirlaydi. Juda uzun buyurtmaning xabarnomasida birinchi sahifa ko‘rsatiladi, tafsilotlar tugmasi to‘liq tarkibni ochadi. Yetkazish at-least-once cheklovi yuqorida hujjatlashtirilgan.
+
+Admin username orqali vakolat olmaydi. Lokal terminalda mavjud faol ADMIN loginini tanlab, bir martalik havola yarating:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.cli link-admin-telegram --login dev_admin --bot-username coffeup_bot
+# Ulanishni bekor qilish:
+.\.venv\Scripts\python.exe -m app.cli unlink-admin-telegram --login dev_admin
+```
+
+Chiqqan havolani tegishli administrator o‘z Telegram hisobida ochadi; 10 daqiqadan keyin eskiradi va bir marta ishlaydi. Token bazada faqat hash sifatida saqlanadi. `@ibragimov_kh` uchun ham shu tartib kerak; username asosida avtomatik ulash yo‘q. `PUBLIC_FRONTEND_URL`ga mavjud dashboardning HTTPS manzili yozilsa, oddiy URL tugmasi chiqadi; mavjud web autentifikatsiyasi ishlaydi. Frontend va Mini App fayllari o‘zgartirilmagan.
+
 ## Render deploy
 
 Render Blueprint va Docker sozlamalari [RENDER.md](RENDER.md), [render.yaml](render.yaml) va [Dockerfile.render](Dockerfile.render) fayllarida tayyorlangan.
