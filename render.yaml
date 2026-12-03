@@ -39,6 +39,10 @@ services:
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
+      - key: PUBLIC_FRONTEND_URL
+        sync: false
+      - key: SEED_REAL_CATALOG
+        value: "false"
 databases:
   - name: coffeeup-db
     region: frankfurt
