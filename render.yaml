@@ -21,6 +21,11 @@ services:
         value: production
       - key: TZ
         value: Asia/Tashkent
+      # asyncpg resolves TLS files relative to HOME after the launcher drops uid.
+      - key: HOME
+        value: /home/coffeeup
+      - key: PGSSLMODE
+        value: require
       - key: COOKIE_SECURE
         value: "true"
       - key: STORAGE_PATH

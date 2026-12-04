@@ -6,6 +6,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr &
 WORKDIR /srv/backend
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --extra ocr --no-cache && useradd --uid 10001 --create-home coffeeup
+# All child processes run as coffeeup; asyncpg must not probe root's TLS files.
+ENV HOME=/home/coffeeup
 COPY app ./app
 COPY migrations ./migrations
 COPY alembic.ini ./

@@ -6,6 +6,104 @@ Tanlangan web reja `1c-2g`, DB reja `0.1c-256mb`, doimiy disk 5 GB. Render yarat
 
 ## Deploy
 
+### Startup fix and exact Render environment
+
+Keep **Root Directory empty**, **Dockerfile Path `./Dockerfile.render`**, Docker
+command unset (use the image CMD), and health check **`/ready`**. The service and
+database must be in the **same Render account and region (`frankfurt`)**. Keep the
+database external IP allowlist empty; internal connections do not require public
+database access. Do not replace the existing database or reset its credentials.
+
+Set these values on the existing web service (Blueprint applies them for a new service):
+
+| Key | Exact value / source |
+|---|---|
+| `ENVIRONMENT` | `production` |
+| `TZ` | `Asia/Tashkent` |
+| `COOKIE_SECURE` | `true` |
+| `HOME` | `/home/coffeeup` (also enforced by the launcher for UID 10001) |
+| `PGSSLMODE` | `require` (TLS; no plaintext fallback) |
+| `STORAGE_PATH` | `/var/data/coffeeup/files` |
+| `MIGRATION_DATABASE_URL` | The **Internal Database URL** from the existing `coffeeup-db` Info page, using its original owner login; Blueprint `fromDatabase: coffeeup-db / connectionString` |
+| `APP_DATABASE_PASSWORD` | Preserve the existing Render-generated secret, at least 24 characters; Blueprint `generateValue: true` |
+| `BOOTSTRAP_ADMIN_LOGIN` | `admin` |
+| `BOOTSTRAP_ADMIN_PASSWORD` | Preserve the configured secret, 12–128 characters |
+| `BOT_ENABLED` | `true` with the existing valid `BOT_TOKEN`; use `false` if intentionally running API only |
+| `BOT_TOKEN` | Existing BotFather secret when the bot is enabled |
+| `ALLOWED_ORIGINS` | `[]` for API/Swagger only, or a JSON list containing your existing HTTPS frontend origin |
+| `PUBLIC_FRONTEND_URL` | Empty for API only, or the existing frontend HTTPS URL |
+| `SEED_REAL_CATALOG` | `true` preserves the current idempotent catalog seeding behavior |
+| `DATABASE_URL` | Do not enter an owner URL here; the launcher derives the restricted `coffeeup_app` URL |
+| `PORT` | Render-provided; leave unset (launcher default `10000`) |
+
+The native `https://<service-name>.onrender.com` URL works for `/health`, `/ready`
+and `/docs`; a custom domain is not required. No frontend change is needed for
+this startup fix. If the DB URL already contains `sslmode` or `ssl`, use `require`
+for Render internal TLS. URL query options override `PGSSLMODE`; do not use
+`disable`, `allow`, or `prefer`. Render internal certificates are self-signed, so
+`verify-ca` / `verify-full` are not supported for this connection.
+
+After deploying the fixed commit, use Render **Shell** for a read-only check:
+
+```sh
+python -m app.hosting cli provision-db --check-only
+```
+
+This connects as the migration owner to verify database/schema ownership,
+`CREATEROLE`, schema `USAGE` and `CREATE`, then connects separately as
+`coffeeup_app` to verify login and runtime/table privileges. It performs SELECTs
+only, does not change passwords or grants, and logs no URL, host, password, SQL
+statement, parameters, or raw exception message. Every owner check and runtime
+check should be `True`; after migrations `tables` should be nonzero and
+`permissions_ok=True`. A successful owner connection verifies DNS/TCP/TLS/auth
+from the service to the configured database. Confirm the URL is the **Internal**
+URL in Render to establish that this is private-network connectivity.
+
+Interpret failures by `stage`, `category`, `exception`, `errno`, and `sqlstate`:
+
+- `owner-connect`, `local-filesystem`, `PermissionError`, `errno=13`, no SQLSTATE:
+  a local file lookup failed before PostgreSQL executed SQL. The old launcher
+  could preserve `HOME=/root` after dropping UID, causing asyncpg's TLS file
+  probes to fail. The image and launcher now set `/home/coffeeup`.
+- `owner-connect`, `os-permission` with no SQLSTATE: an OS/socket permission
+  failure; check platform networking. Do not change PostgreSQL GRANTs for this.
+- `network-or-os`: DNS, TCP refusal/timeout, TLS or another OS connection failure;
+  verify account, region, Internal Database URL and TLS options.
+- `postgresql-permission`, SQLSTATE `42501`: PostgreSQL rejected a SQL operation;
+  the stage identifies owner inspection, role alteration or a grant. Use the
+  original database owner with `CREATEROLE` and public-schema ownership. For an
+  existing role, PostgreSQL 16+ also requires its owner to have `ADMIN OPTION`.
+  If that was lost, have the database administrator repair the owner access;
+  never grant those privileges to `coffeeup_app`.
+- SQLSTATE `42704`: undefined database object/role. The previous
+  `has_schema_privilege('PUBLIC', ...)` call incorrectly treated `PUBLIC` as a
+  named role. Provisioning now revokes the public-schema CREATE grant directly.
+- `configuration-or-client`: settings or a failed security precondition. Check
+  the preceding boolean owner/runtime checks. Elevated runtime roles or runtime
+  role memberships are rejected, not silently accepted.
+
+New roles use PostgreSQL's non-superuser/non-replication/non-BYPASSRLS defaults
+and explicit `NOCREATEDB NOCREATEROLE`. Existing roles are checked for elevated
+attributes and memberships before only LOGIN/password are updated. This avoids
+managed-owner failures caused by repeating `ALTER ROLE ... NOSUPERUSER ...
+NOREPLICATION`. Table grants, append-only history restrictions, migrations,
+bootstrap and real-catalog seeding remain in the startup sequence. API, bot and
+seed commands use `coffeeup_app`; the API and bot never receive owner
+credentials. Never run the API or bot using the owner URL.
+
+Verified locally on an isolated PostgreSQL 18 cluster with a non-superuser
+`CREATEROLE` database owner: initial provisioning before migrations, migration
+upgrade, repeated provisioning, read-only verification, runtime DDL/role-creation
+denials, and existing hosting/seeder/catalog regressions. Live Render network
+and owner state must be confirmed by the above check on the deployed service;
+local tests cannot establish that private-network state.
+
+References: [Render connections and internal TLS](https://render.com/docs/postgresql-creating-connecting),
+[PostgreSQL 18 ALTER ROLE](https://www.postgresql.org/docs/18/sql-alterrole.html),
+[asyncpg inherited HOME failure](https://github.com/MagicStack/asyncpg/issues/910).
+
+### Original Blueprint setup
+
 1. Render'da **New → Blueprint** ni oching, GitHub repo: `Azizov-09/coffeup_bot_backend`, branch: `main`, Blueprint path: `render.yaml`. Ushbu Git repo faqat backendni saqlaydi: **Root Directory bo'sh qoladi**, `backend` yozilmaydi.
 2. So'ralgan qiymatlarni Render'da kiriting:
 
