@@ -107,13 +107,7 @@ async def execute(operation: str, request: Request, response: Response, db: Asyn
     if resource == "reports":
         return await reports.execute(action, db, actor, **kwargs)
     if resource == "settings":
-        entity = await get(db, m.SystemSetting, "global", action == "update")
-        if action == "update":
-            version(entity, body.version)
-            entity.bonus_percent = body.bonus_percent
-            entity.referral_reward = body.referral_reward
-            audit(db, actor, "SETTINGS_UPDATED", entity)
-        return entity
+        return await admin.execute(resource, action, db, actor, **kwargs)
     if resource == "audit":
         stmt = reports.date_filters(select(m.Audit), m.Audit, kwargs.get("date_from"), kwargs.get("date_to"))
         return await paginate(db, stmt.order_by(m.Audit.created_at.desc(), m.Audit.id), kwargs["page"], kwargs["page_size"])

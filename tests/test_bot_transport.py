@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 
 from app.bot import handlers
 from app.bot.ui import MENU, inline
+from app.core.business import DEFAULT_CONTACT_PHONE, display_contact_phone
 from app.db import models as m
 
 
@@ -40,6 +41,14 @@ async def callback(msg, state, bot, data):
     await handlers.on_callback(event, state, bot)
 
 
+def assert_clickable_phone(call, expected=DEFAULT_CONTACT_PHONE):
+    text = call.args[0]
+    phone = next(entity for entity in call.kwargs["entities"] if entity.type == "phone_number")
+    encoded = text.encode("utf-16-le")
+    assert encoded[phone.offset * 2:(phone.offset + phone.length) * 2].decode("utf-16-le") == display_contact_phone(expected)
+    assert call.kwargs["parse_mode"] is None
+
+
 async def test_offline_bot_registration_contact_catalog_cart_checkout_tracking(seed, factory, monkeypatch):
     monkeypatch.setattr(handlers, "SessionFactory", factory)
     state, bot, msg = context(), AsyncMock(spec=Bot), message("/start")
@@ -66,6 +75,8 @@ async def test_offline_bot_registration_contact_catalog_cart_checkout_tracking(s
     assert "Changed admin catalog" in msg.answer.call_args.args[0]
     for data in ("size:M", "temp:HOT", "sugar:0", "add", "checkout", "fulfill:PICKUP", "pay:CASH", "confirm", "confirm", "orderpage:0"):
         await callback(msg, state, bot, data)
+        if data in {"confirm", "orderpage:0"}:
+            assert_clickable_phone(msg.answer.call_args)
     async with factory() as db:
         user = await db.scalar(select(m.User).where(m.User.telegram_id == msg.from_user.id))
         assert user.phone == "+998000000001"
@@ -120,6 +131,7 @@ async def test_offline_bot_receipt_upload_uses_shared_payment_service(seed, fact
     state, bot, msg = context(), AsyncMock(spec=Bot), message()
     await callback(msg, state, bot, "receipt:"+pid)
     assert await state.get_state() == "receipt"
+    assert_clickable_phone(msg.answer.call_args)
     image = io.BytesIO()
     Image.new("RGB", (30, 30), "green").save(image, "PNG")
     payload_bytes = image.getvalue()

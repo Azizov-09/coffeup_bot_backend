@@ -20516,6 +20516,10 @@
             "minimum": 0.0,
             "title": "Referral Reward"
           },
+          "contact_phone": {
+            "type": "string",
+            "title": "Contact Phone"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -20527,6 +20531,7 @@
           "version",
           "bonus_percent",
           "referral_reward",
+          "contact_phone",
           "id"
         ],
         "title": "SettingsOut"
@@ -20549,6 +20554,13 @@
             "maximum": 1000000000.0,
             "minimum": 0.0,
             "title": "Referral Reward"
+          },
+          "contact_phone": {
+            "type": "string",
+            "maxLength": 16,
+            "pattern": "^\\+[1-9][0-9]{7,14}$",
+            "title": "Contact Phone",
+            "default": "+998990824411"
           }
         },
         "additionalProperties": false,

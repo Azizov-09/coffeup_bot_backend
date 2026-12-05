@@ -1,14 +1,25 @@
 from html import escape
 from html.parser import HTMLParser
+from typing import Any
 
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    Message,
+    ReplyKeyboardMarkup,
+)
+from aiogram.utils.formatting import PhoneNumber, Text
+
+from app.core.business import display_contact_phone
 
 MENU_ITEMS = [
     [("☕", "Kofe buyurtma qilish", "primary"), ("🛒", "Mening savatim", "success")],
     [("📦", "Buyurtmalarim", "primary"), ("❤️", "Sevimlilar", "primary")],
     [("🎁", "Bonuslarim", "success"), ("🔥", "Aksiyalar", "success")],
     [("📍", "Filiallar", "primary"), ("👤", "Profilim", "primary")],
+    [("📞", "Aloqa", "primary")],
     [("💬", "Operator bilan aloqa", "primary"), ("📱", "Telefonni ulashish", "success")],
     [("🏠", "Bosh menyu", "primary"), ("✖️", "Bekor qilish", "danger")],
 ]
@@ -22,6 +33,16 @@ def normalize_menu_text(text: str) -> str:
 
 def money(amount: int) -> str:
     return f"{amount:,}".replace(",", " ") + " so‘m"
+
+
+def with_business_contact(text: str, phone: str) -> Text:
+    """PhoneNumber builds Telegram's clickable phone entity with correct UTF-16 offsets."""
+    return Text(text, "\n\n📞 Aloqa: ", PhoneNumber(display_contact_phone(phone)))
+
+
+async def answer_with_contact(message: Message, text: str, phone: str, **kwargs: Any) -> Message:
+    payload = with_business_contact(text, phone).as_kwargs()
+    return await message.answer(payload.pop("text"), **payload, **kwargs)
 
 
 def html_pages(text: str, limit: int = 3900) -> list[str]:

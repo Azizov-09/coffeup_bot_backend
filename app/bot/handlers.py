@@ -17,12 +17,22 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.bot.services import customer
-from app.bot.ui import CONTACT, LOCATION, MENU, html_pages, inline, money, normalize_menu_text
+from app.bot.ui import (
+    CONTACT,
+    LOCATION,
+    MENU,
+    answer_with_contact,
+    html_pages,
+    inline,
+    money,
+    normalize_menu_text,
+)
 from app.core.errors import DomainError, require
 from app.db import models as m
 from app.db.session import SessionFactory
 from app.modules import customers, files, orders, payments
 from app.modules import schemas as s
+from app.modules.business import contact_phone
 from app.modules.common import get
 
 router = Router()
@@ -101,7 +111,8 @@ async def show_orders(message: Message, telegram_id: int, name: str, page: int =
             rows.append([("Takrorlash: "+entity.number, "repeat:"+entity.id)])
         if len(entities) > 10:
             rows.append([("Keyingi", "orderpage:"+str(page+1))])
-    await message.answer("\n".join(texts) or "Buyurtmalar yo‘q", reply_markup=inline(rows))
+        phone = await contact_phone(db)
+    await answer_with_contact(message, "\n".join(texts) or "Buyurtmalar yo‘q", phone, reply_markup=inline(rows))
 
 
 @router.message()
@@ -122,6 +133,10 @@ async def on_message(message: Message, state: FSMContext, bot: Bot) -> None:
                 await customer(db, sender.id, sender.full_name, referral)
             await state.clear()
             await message.answer("☕ COFFEEUP ga xush kelibsiz!\n\nSevimli kofengiz — bir necha tugma narida.\nIchimlikni tanlang, didingizga moslang va buyurtma bering.\n\n👇 Boshlash uchun «☕ Kofe buyurtma qilish» ni bosing.", reply_markup=MENU)
+        elif text in {"Aloqa", "/contact"}:
+            async with SessionFactory() as db:
+                phone = await contact_phone(db)
+            await answer_with_contact(message, "☕ COFFEEUP | ALOQA\n\nSavolingiz bormi? Biz bilan bog‘laning.\n💬 «Operator bilan aloqa» orqali ham yozishingiz mumkin.", phone, reply_markup=MENU)
         elif message.contact:
             require(message.contact.user_id == sender.id, "OWN_CONTACT_REQUIRED", "O‘z telefon raqamingizni yuboring")
             async with SessionFactory.begin() as db:
@@ -157,8 +172,9 @@ async def on_message(message: Message, state: FSMContext, bot: Bot) -> None:
             async with SessionFactory.begin() as db:
                 user = await customer(db, sender.id, sender.full_name)
                 await customers.execute("support", "create", db, user, body=s.SupportIn(text=text))
+                phone = await contact_phone(db)
             await state.set_state(None)
-            await message.answer("Murojaat qabul qilindi", reply_markup=MENU)
+            await answer_with_contact(message, "💬 Murojaat qabul qilindi", phone, reply_markup=MENU)
         elif current == "cancel" and text:
             async with SessionFactory.begin() as db:
                 user = await customer(db, sender.id, sender.full_name)
@@ -180,7 +196,9 @@ async def on_message(message: Message, state: FSMContext, bot: Bot) -> None:
             await show_orders(message, sender.id, sender.full_name)
         elif text in {"Yordam", "Operator bilan aloqa", "/support"}:
             await state.set_state("support")
-            await message.answer("Savolingizni yozing")
+            async with SessionFactory() as db:
+                phone = await contact_phone(db)
+            await answer_with_contact(message, "💬 Operator bilan aloqa\n\nSavolingizni yozing", phone)
         elif text.startswith("/promo "):
             code = text.split(maxsplit=1)[1].upper()
             require(len(code) <= 40, "INVALID_PROMO", "Promokod juda uzun")
@@ -392,7 +410,8 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                 payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == oid))
                 assert payment is not None
                 pid, transfer = payment.id, payment.method != "CASH"
-            await message.answer("Buyurtma qabul qilindi: "+number, reply_markup=inline([[('To‘lov va chek', 'receipt:'+pid)]] if transfer else [[('Buyurtmalarim', 'orderpage:0')]]))
+                phone = await contact_phone(db)
+            await answer_with_contact(message, "✅ Buyurtma qabul qilindi: "+number, phone, reply_markup=inline([[('To‘lov va chek', 'receipt:'+pid)]] if transfer else [[('Buyurtmalarim', 'orderpage:0')]]))
         elif action == "receipt":
             async with SessionFactory.begin() as db:
                 user = await customer(db, sender.id, sender.full_name)
@@ -402,9 +421,10 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                 destination = payment.destination_snapshot
                 text = f"Aniq summa: {payment.amount} UZS\nQabul qiluvchi: {destination.get('recipient', '')}\nKarta: {destination.get('card_number', '')}\nMustaqil to‘lang, keyin haqiqiy JPEG/PNG yoki PDF chekni yuboring (8 MiB gacha). Operator kelgan mablag‘ni tekshiradi."
                 qr = destination.get("qr_path")
+                phone = await contact_phone(db)
             await state.update_data(payment_id=value)
             await state.set_state("receipt")
-            await message.answer(text)
+            await answer_with_contact(message, text, phone)
             if qr:
                 await message.answer_document(FSInputFile(files.resolve(qr)), caption="QR faylini saqlab, bank ilovasida ochishingiz mumkin")
         elif action in {"cancel", "review"}:

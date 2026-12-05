@@ -68,6 +68,16 @@ uv sync --frozen --extra ocr
 
 ## Telegram
 
+Rasmiy mijoz aloqa raqami `system_settings.contact_phone`da saqlanadi; boshlang‘ich
+qiymati `+998990824411`. Botdagi `📞 Aloqa`, buyurtma tasdig‘i, buyurtmalar va yordam
+bo‘limlari shu yagona manbadan foydalanadi. ADMIN mavjud `GET /api/v1/settings` va
+`PATCH /api/v1/settings` orqali `contact_phone`ni o‘zgartiradi (joriy `version`,
+`bonus_percent`, `referral_reward` va CSRF tokeni bilan). Raqam xalqaro formatga
+normallashtiriladi; eski mijozlar bu maydonni yubormasa, saqlangan raqam o‘zgarmaydi.
+Yangi migratsiya faqat aloqa ustunini qo‘shadi; adminning Telegram ID’si, mavjud
+buyurtma, to‘lov va katalog yozuvlarini qayta yozmaydi. Yangilanishdan so‘ng `/start`
+yangi mijoz menyusini ko‘rsatadi.
+
 `.env`ga haqiqiy `BOT_TOKEN` yozing:
 
 ```powershell

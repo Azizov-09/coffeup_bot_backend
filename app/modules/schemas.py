@@ -3,6 +3,7 @@ from typing import Annotated, Any, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.business import DEFAULT_CONTACT_PHONE, normalize_contact_phone
 from app.core.enums import OrderStatus, PaymentMethod, PaymentStatus, Role
 
 Money = Annotated[int, Field(strict=True, ge=0, le=1_000_000_000)]
@@ -435,10 +436,17 @@ class SupportOut(SupportIn, Record):
 class SettingsPatch(Version):
     bonus_percent: int = Field(ge=0, le=20)
     referral_reward: Money
+    contact_phone: str = Field(default=DEFAULT_CONTACT_PHONE, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
+
+    @field_validator("contact_phone", mode="before")
+    @classmethod
+    def international_contact_phone(cls, value: str) -> str:
+        return normalize_contact_phone(value)
 
 
 class SettingsOut(SettingsPatch):
     id: str
+    contact_phone: str
 
 
 class AuditOut(Record):

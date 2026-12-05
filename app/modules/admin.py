@@ -107,6 +107,8 @@ async def execute(resource: str, action: str, db: AsyncSession, actor: m.User,
             version(entity, body.version)
             entity.bonus_percent = body.bonus_percent
             entity.referral_reward = body.referral_reward
+            if "contact_phone" in body.model_fields_set:
+                entity.contact_phone = body.contact_phone
             audit(db, actor, "SETTINGS_UPDATED", entity)
         return entity
     if resource == "payment_settings":

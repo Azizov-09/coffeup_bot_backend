@@ -18,6 +18,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from app.core.business import DEFAULT_CONTACT_PHONE
+
 
 def now() -> datetime:
     return datetime.now(UTC)
@@ -350,7 +352,11 @@ class SystemSetting(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     bonus_percent: Mapped[int] = mapped_column(Integer, default=3)
     referral_reward: Mapped[int] = mapped_column(Integer, default=5000)
-    __table_args__ = (CheckConstraint("bonus_percent BETWEEN 0 AND 20 AND referral_reward >= 0"),)
+    contact_phone: Mapped[str] = mapped_column(String(16), default=DEFAULT_CONTACT_PHONE, server_default=DEFAULT_CONTACT_PHONE)
+    __table_args__ = (
+        CheckConstraint("bonus_percent BETWEEN 0 AND 20 AND referral_reward >= 0"),
+        CheckConstraint("contact_phone ~ '^[+][1-9][0-9]{7,14}$'", name="system_settings_contact_phone_check"),
+    )
 
 
 class Operation(Entity, Base):
