@@ -39,6 +39,7 @@
       "slug": "milkshake",
       "category": "milkshakes",
       "name": "Sutli kokteyl",
+      "sort_order": 1,
       "description": "Sutli salqin kokteyl.",
       "menu_price_candidates": [
         20000,
@@ -57,6 +58,7 @@
       "slug": "chocolate-milkshake",
       "category": "milkshakes",
       "name": "Shokoladli kokteyl",
+      "sort_order": 2,
       "description": "Shokoladli salqin kokteyl.",
       "menu_price_candidates": [
         20000,
@@ -75,6 +77,7 @@
       "slug": "mojito",
       "category": "mojitos",
       "name": "Moxito",
+      "sort_order": 3,
       "description": "Salqin moxito ichimligi.",
       "price": 25000,
       "pricing_status": "CONFIRMED",
@@ -90,6 +93,7 @@
       "slug": "americano",
       "category": "hot-coffee",
       "name": "Amerikano",
+      "sort_order": 4,
       "description": "Klassik qora kofe.",
       "menu_price_candidates": [
         20000,
@@ -109,6 +113,7 @@
       "slug": "latte",
       "category": "hot-coffee",
       "name": "Latte",
+      "sort_order": 5,
       "description": "Espresso va sut asosidagi kofe.",
       "menu_price_candidates": [
         20000,
@@ -132,6 +137,7 @@
       "slug": "cappuccino",
       "category": "hot-coffee",
       "name": "Kapuchino",
+      "sort_order": 6,
       "description": "Sut ko'pigi bilan tayyorlanadigan kofe.",
       "menu_price_candidates": [
         20000,
@@ -155,6 +161,7 @@
       "slug": "iced-latte",
       "category": "cold-coffee",
       "name": "Ays latte",
+      "sort_order": 7,
       "description": "Muz va sut bilan tayyorlanadigan salqin kofe.",
       "price": 25000,
       "pricing_status": "CONFIRMED",
@@ -175,6 +182,7 @@
       "slug": "espresso",
       "category": "hot-coffee",
       "name": "Espresso",
+      "sort_order": 8,
       "description": "Quyuq va xushbo'y kofe.",
       "price": 20000,
       "pricing_status": "CONFIRMED",
@@ -194,6 +202,7 @@
       "slug": "medovik",
       "category": "desserts",
       "name": "Medovik",
+      "sort_order": 9,
       "description": "Asalli qatlamli tort.",
       "menu_price_candidates": [
         10000,
@@ -209,6 +218,7 @@
       "slug": "brownie",
       "category": "desserts",
       "name": "Brauni",
+      "sort_order": 10,
       "description": "Shokoladli desert.",
       "menu_price_candidates": [
         10000,
@@ -224,6 +234,7 @@
       "slug": "croissant",
       "category": "desserts",
       "name": "Kruasan",
+      "sort_order": 11,
       "description": "Qatlamli pishiriq.",
       "menu_price_candidates": [
         10000,
@@ -239,6 +250,7 @@
       "slug": "pie",
       "category": "desserts",
       "name": "Pirog",
+      "sort_order": 12,
       "description": "Pirog deserti.",
       "menu_price_candidates": [
         10000,
@@ -254,6 +266,7 @@
       "slug": "baklava",
       "category": "desserts",
       "name": "Paxlava",
+      "sort_order": 13,
       "description": "Qatlamli sharqona shirinlik.",
       "menu_price_candidates": [
         10000,
@@ -269,6 +282,7 @@
       "slug": "choco-fruit",
       "category": "desserts",
       "name": "Choco Fruit",
+      "sort_order": 14,
       "description": "Shokoladli mevali desert.",
       "price": null,
       "pricing_status": "PRICE_REQUIRED",
@@ -281,6 +295,7 @@
       "slug": "bardak-tea",
       "category": "tea",
       "name": "Bardak choy",
+      "sort_order": 15,
       "description": "Stakanda taqdim etiladigan choy.",
       "price": null,
       "pricing_status": "PRICE_REQUIRED",
@@ -296,6 +311,7 @@
       "slug": "lemon-tea",
       "category": "tea",
       "name": "Limon choy",
+      "sort_order": 16,
       "description": "Limonli choy.",
       "price": null,
       "pricing_status": "PRICE_REQUIRED",

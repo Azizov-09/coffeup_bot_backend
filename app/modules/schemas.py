@@ -119,6 +119,7 @@ class ProductIn(Schema):
     category_id: str
     name: Name
     description: str = Field(default="", max_length=4000)
+    sort_order: int = 0
     active: bool = True
     temperatures: list[Literal["HOT", "COLD"]] = Field(default=["HOT", "COLD"], min_length=1, max_length=2)
     sugar_levels: list[Annotated[int, Field(ge=0, le=5)]] = Field(default=[0, 1, 2, 3], min_length=1, max_length=6)

@@ -19716,6 +19716,11 @@
             "title": "Description",
             "default": ""
           },
+          "sort_order": {
+            "type": "integer",
+            "title": "Sort Order",
+            "default": 0
+          },
           "active": {
             "type": "boolean",
             "title": "Active",
@@ -19818,6 +19823,11 @@
             "maxLength": 4000,
             "title": "Description",
             "default": ""
+          },
+          "sort_order": {
+            "type": "integer",
+            "title": "Sort Order",
+            "default": 0
           },
           "active": {
             "type": "boolean",
@@ -19927,6 +19937,11 @@
             "maxLength": 4000,
             "title": "Description",
             "default": ""
+          },
+          "sort_order": {
+            "type": "integer",
+            "title": "Sort Order",
+            "default": 0
           },
           "active": {
             "type": "boolean",

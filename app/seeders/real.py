@@ -91,18 +91,21 @@ async def run(*, dry_run=False, update=False, archive_demo=False, allow_producti
                 categories[entry['slug']] = entity
             await db.flush()
             branches = list((await db.scalars(select(m.Branch).where(m.Branch.active.is_(True)))).all())
-            for entry in MANIFEST['products']:
+            for index, entry in enumerate(MANIFEST['products'], start=1):
                 key = "real:product:"+entry['slug']
                 product = await db.get(m.Product, identity(key))
                 confirmed = entry['pricing_status'] == 'CONFIRMED'
+                sort_order = int(entry.get('sort_order', index))
                 data = image_bytes(entry['image_filename'])
                 report['images_available' if data else 'images_missing'].append(entry['slug'])
                 if not confirmed:
                     report['price_confirmation_required'].append(entry['slug'])
                 if product is not None and not update:
+                    if product.sort_order == 0:
+                        product.sort_order = sort_order
                     report['products_skipped'] += 1
                 else:
-                    values = {"name": entry['name'], "description": entry['description'], "category_id": categories[entry['category']].id, "temperatures": entry.get('temperature', ['COLD']), "flavors": entry.get('flavors', ['Klassik']), "active": confirmed}
+                    values = {"name": entry['name'], "description": entry['description'], "category_id": categories[entry['category']].id, "sort_order": sort_order, "temperatures": entry.get('temperature', ['COLD']), "flavors": entry.get('flavors', ['Klassik']), "active": confirmed}
                     if product is None:
                         product = m.Product(id=identity(key), **values)
                         db.add_all([product, m.SeedRecord(key=key, resource_id=product.id)])

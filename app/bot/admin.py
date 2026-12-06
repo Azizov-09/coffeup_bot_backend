@@ -340,7 +340,7 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                 stmt = select(m.Product)
                 if category:
                     stmt = stmt.where(m.Product.category_id == category.id)
-                entities = (await db.scalars(stmt.order_by(m.Product.name, m.Product.id).offset(page*8).limit(9))).all()
+                entities = (await db.scalars(stmt.order_by(m.Product.sort_order.asc(), m.Product.name.asc(), m.Product.id.asc()).offset(page*8).limit(9))).all()
                 prefix = "category:"+category.id if category else "products"
                 rows = [[(("🟢 " if p.active else "⚪ ")+p.name, "product:"+p.id)] for p in entities[:8]]
                 if page:

@@ -108,6 +108,7 @@ class Product(Entity, Base):
     category_id: Mapped[str] = mapped_column(ForeignKey("categories.id"), index=True)
     name: Mapped[str] = mapped_column(String(120))
     description: Mapped[str] = mapped_column(Text, default="")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
     image_path: Mapped[str | None] = mapped_column(String(80))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     temperatures: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["HOT", "COLD"])

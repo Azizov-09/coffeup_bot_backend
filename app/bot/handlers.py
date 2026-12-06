@@ -2,6 +2,7 @@
 import io
 import logging
 import secrets
+from collections.abc import Sequence
 from html import escape
 from typing import Any
 
@@ -24,9 +25,12 @@ from app.bot.ui import (
     LOCATION,
     MENU,
     answer_with_contact,
+    edit_or_answer_card,
     inline,
     money,
     normalize_menu_text,
+    product_button_label,
+    product_emoji,
     send_product_card,
 )
 from app.core.config import settings
@@ -48,22 +52,120 @@ async def show_branches(message: Message) -> None:
     await message.answer("📍 Qaysi filialdan buyurtma beramiz?\n\nSizga qulay filialni tanlang 👇" if branches else "📍 Hozircha faol filial yo‘q", reply_markup=inline([[(b.name, "branch:"+b.id)] for b in branches]))
 
 
-async def show_products(message: Message, category_id: str | None = None, page: int = 0) -> None:
+async def show_products(message: Message, branch_id: str | None = None, page: int = 0) -> None:
+    page_size = 30
     async with SessionFactory() as db:
-        if not category_id:
-            categories = (await db.scalars(select(m.Category).where(m.Category.active.is_(True)).order_by(m.Category.sort_order, m.Category.name))).all()
-            rows = [[(c.name, "category:"+c.id)] for c in categories]
-            text = "☕ COFFEEUP menyusi\n\nKayfiyatingizga mos ichimlikni tanlang 👇" if rows else "☕ Menyu tez orada tayyor bo‘ladi"
-        else:
-            category = await get(db, m.Category, category_id)
-            require(category.active, "UNAVAILABLE", "Kategoriya faol emas")
-            products = (await db.scalars(select(m.Product).where(m.Product.category_id == category_id, m.Product.active.is_(True), m.Product.id.in_(select(m.Variant.product_id))).order_by(m.Product.name, m.Product.id).offset(page*15).limit(16))).all()
-            rows = [[(p.name, "product:"+p.id)] for p in products[:15]]
-            if len(products) > 15:
-                rows.append([("Keyingi", f"page:{category_id}:{page+1}")])
-            rows.append([("Kategoriyalar", "categories")])
-            text = "☕ "+category.name+"\n\nIchimlikni tanlang — keyin uni didingizga moslaymiz 👇"
+        stmt = (
+            select(m.Product)
+            .join(m.Category, m.Category.id == m.Product.category_id)
+            .where(
+                m.Product.active.is_(True),
+                m.Category.active.is_(True),
+                m.Product.id.in_(select(m.Variant.product_id)),
+            )
+        )
+        if branch_id:
+            stmt = stmt.where(
+                ~m.Product.id.in_(
+                    select(m.ProductAvailability.product_id).where(
+                        m.ProductAvailability.branch_id == branch_id,
+                        m.ProductAvailability.available.is_(False),
+                    )
+                )
+            )
+        products = (
+            await db.scalars(
+                stmt.order_by(m.Product.sort_order.asc(), m.Product.name.asc(), m.Product.id.asc())
+                .offset(page * page_size)
+                .limit(page_size + 1)
+            )
+        ).all()
+    rows = [[(product_button_label(p.name), "product:" + p.id)] for p in products[:page_size]]
+    nav: list[tuple[str, str]] = []
+    if page > 0:
+        nav.append(("Oldingi", f"menupage:{page - 1}"))
+    if len(products) > page_size:
+        nav.append(("Keyingi", f"menupage:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    rows.append([("Filial", "branches"), ("Savat", "cart")])
+    text = (
+        "☕ COFFEEUP menyusi\n\nKayfiyatingizga mos mahsulotni tanlang 👇"
+        if products
+        else "☕ Hozircha buyurtma uchun mahsulotlar mavjud emas"
+    )
     await message.answer(text, reply_markup=inline(rows))
+
+
+def ordered_temperatures(temperatures: Sequence[str]) -> list[str]:
+    preferred = [t for t in ("COLD", "HOT") if t in temperatures]
+    return preferred + [t for t in temperatures if t not in preferred]
+
+
+def describe_variants(product: m.Product, variants: Sequence[m.Variant]) -> list[str]:
+    lines: list[str] = []
+    sizes = {"S": "Kichik", "M": "O‘rtacha", "L": "Katta", "U": "Bir porsiya"}
+    if len(variants) > 1:
+        lines.append("O‘lchamlar: " + ", ".join(f"{sizes.get(v.size, v.size)} ({money(v.price)})" for v in variants))
+    temps = ordered_temperatures(product.temperatures)
+    if len(temps) > 1:
+        labels = {"COLD": "Muzli", "HOT": "Issiq"}
+        lines.append("Variantlar: " + " / ".join(labels.get(t, t) for t in temps))
+    elif len(product.flavors) > 1:
+        lines.append("Variantlar: " + " / ".join(product.flavors))
+    return lines
+
+
+def next_variant_step(
+    product: m.Product,
+    variants: Sequence[m.Variant],
+    data: dict[str, Any],
+) -> tuple[str, list[list[tuple[str, str]]]] | None:
+    sizes = {"S": "Kichik", "M": "O‘rtacha", "L": "Katta", "U": "Bir porsiya"}
+    if len(variants) > 1 and not data.get("picked_size"):
+        rows = [[(f"{sizes.get(v.size, v.size)} · {v.size} — {money(v.price)}", "size:" + v.size)] for v in variants]
+        return "🥤 O‘lchamni tanlang:", rows
+    temps = ordered_temperatures(product.temperatures)
+    if len(temps) > 1 and not data.get("picked_temp"):
+        labels = {"COLD": "Muzli", "HOT": "Issiq"}
+        rows = [[(labels.get(t, t), "temp:" + t)] for t in temps]
+        return "🌡 Variantni tanlang:", rows
+    if len(product.flavors) > 1 and not data.get("picked_flavor"):
+        rows = [[(flavor, f"flavor:{index}")] for index, flavor in enumerate(product.flavors)]
+        return "✨ Variantni tanlang:", rows
+    return None
+
+
+def quantity_controls(
+    product: m.Product,
+    variants: Sequence[m.Variant],
+    data: dict[str, Any],
+) -> tuple[str, list[list[tuple[str, str]]]]:
+    qty = max(1, min(99, int(data.get("quantity", 1))))
+    chosen_size = data.get("size") or variants[0].size
+    variant = next((v for v in variants if v.size == chosen_size), variants[0])
+    chosen_temp = data.get("temperature") or product.temperatures[0]
+    chosen_flavor = data.get("flavor") or product.flavors[0]
+    chosen_bits: list[str] = []
+    if len(variants) > 1:
+        chosen_bits.append(variant.size)
+    if len(product.temperatures) > 1:
+        chosen_bits.append("Muzli" if chosen_temp == "COLD" else "Issiq")
+    if len(product.flavors) > 1:
+        chosen_bits.append(chosen_flavor)
+    details = f"\nVariant: {escape(', '.join(chosen_bits))}" if chosen_bits else ""
+    text = (
+        f"<b>{product_emoji(product.name)} {escape(product.name)}</b>{details}"
+        f"\n💰 Narxi: {money(variant.price)}"
+        f"\n\n{escape(product.description)}"
+        f"\n\n📦 Miqdorni tanlang: <b>{qty} ta — {money(variant.price * qty)}</b>"
+    )
+    rows: list[list[tuple[str, str]]] = [
+        [("−", "pickqty:-1"), (f"{qty} ta · {money(variant.price * qty)}", "pickqty:0"), ("+", "pickqty:1")],
+        [("Savatga qo‘shish", "add")],
+        [("Orqaga", "menu"), ("Savat", "cart")],
+    ]
+    return text, rows
 
 
 async def show_cart(message: Message, telegram_id: int, name: str) -> None:
@@ -80,7 +182,7 @@ async def show_cart(message: Message, telegram_id: int, name: str) -> None:
             rows.append([("Buyurtma berish", "checkout")])
         else:
             text.append("Hali ichimlik tanlamadingiz.\n☕ Menyudan sevimli kofengizni qo‘shing!")
-            rows.append([("Kofe tanlash", "categories")])
+            rows.append([("Kofe tanlash", "menu")])
     await message.answer("\n".join(text)+"\nPromokod: /promo KOD\nBonus sarflash: /bonus SUMMA", reply_markup=inline(rows))
 
 
@@ -264,14 +366,22 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
             async with SessionFactory() as db:
                 branch = await get(db, m.Branch, value)
                 require(branch.active, "BRANCH_CLOSED", "Filial faol emas")
-            await state.update_data(branch_id=value)
-            await show_products(message)
-        elif action in {"categories", "category", "page"}:
-            page = 0
-            if action == "page":
-                value, page_text = value.rsplit(":", 1)
-                page = max(0, int(page_text))
-            await show_products(message, value if action != "categories" else None, page)
+            await state.update_data(
+                branch_id=value,
+                product_id=None,
+                edit_item=None,
+                edit_version=None,
+                picked_size=False,
+                picked_temp=False,
+                picked_flavor=False,
+                quantity=1,
+            )
+            await show_products(message, branch_id=value)
+        elif action == "branches":
+            await show_branches(message)
+        elif action in {"menu", "menupage", "categories", "category", "page"}:
+            page_num = max(0, int(value)) if action == "menupage" and value.isdigit() else 0
+            await show_products(message, branch_id=data.get("branch_id"), page=page_num)
         elif action in {"product", "edit"}:
             async with SessionFactory.begin() as db:
                 user = await customer(db, sender.id, sender.full_name)
@@ -282,19 +392,49 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                     require(edit.cart_id == cart.id, "FORBIDDEN", "Ruxsat yo‘q", 403)
                     value = edit.product_id
                 product = await get(db, m.Product, value)
-                require(product.active, "UNAVAILABLE", "Mahsulot faol emas")
-                variants = (await db.scalars(select(m.Variant).where(m.Variant.product_id == value).order_by(m.Variant.price))).all()
+                category = await get(db, m.Category, product.category_id)
+                require(product.active and category.active, "UNAVAILABLE", "Mahsulot faol emas")
+                branch_id = data.get("branch_id")
+                if branch_id:
+                    avail = await db.get(m.ProductAvailability, (product.id, branch_id))
+                    require(avail is None or avail.available, "PRODUCT_UNAVAILABLE", "Mahsulot ushbu filialda mavjud emas")
+                variants = (await db.scalars(select(m.Variant).where(m.Variant.product_id == value).order_by(m.Variant.price, m.Variant.size))).all()
                 require(bool(variants), "UNPRICED_PRODUCT", "Narx hali tasdiqlanmagan")
                 sizes = {"S": "Kichik", "M": "O‘rtacha", "L": "Katta", "U": "Bir porsiya"}
-                rows = [[(f"{sizes.get(v.size, v.size)} · {v.size} — {money(v.price)}", "size:"+v.size)] for v in variants]
-                patch: dict[str, Any] = {"product_id": value, "flavor": edit.flavor if edit else product.flavors[0], "option_ids": [], "edit_item": edit.id if edit else None, "edit_version": edit.version if edit else None, "quantity": edit.quantity if edit else 1}
-                price_summary = ", ".join(f"{sizes.get(v.size, v.size)}: {money(v.price)}" for v in variants)
-                title = f"<b>☕ {escape(product.name)}</b>\n💰 {escape(price_summary)}\n\n{escape(product.description)}\n\n🥤 Porsiya yoki o‘lchamni tanlang:"
+                temps = ordered_temperatures(product.temperatures)
+                patch: dict[str, Any] = {
+                    "product_id": value,
+                    "size": edit.size if edit else variants[0].size,
+                    "temperature": edit.temperature if edit else temps[0],
+                    "flavor": edit.flavor if edit else product.flavors[0],
+                    "sugar": edit.sugar if edit else product.sugar_levels[0],
+                    "option_ids": list(edit.option_ids) if edit else [],
+                    "edit_item": edit.id if edit else None,
+                    "edit_version": edit.version if edit else None,
+                    "quantity": edit.quantity if edit else 1,
+                    "picked_size": len(variants) <= 1,
+                    "picked_temp": len(temps) <= 1,
+                    "picked_flavor": len(product.flavors) <= 1,
+                }
+                step = next_variant_step(product, variants, patch)
+                favorite = await db.get(m.Favorite, (user.id, product.id))
                 media_path = catalog.resolve_product_image(product)
                 product_id, image_path = product.id, product.image_path
-                favorite = await db.get(m.Favorite, (user.id, product.id))
-                rows.append([("Sevimlilardan olish" if favorite else "Sevimlilarga qo‘shish", "fav:"+product.id)])
-                rows.append([("Menyuga qaytish", "categories"), ("Savat", "cart")])
+                if step is None:
+                    title, rows = quantity_controls(product, variants, patch)
+                    rows.insert(-1, [("Sevimlilardan olish" if favorite else "Sevimlilarga qo‘shish", "fav:" + product.id)])
+                else:
+                    prompt, rows = step
+                    price_summary = ", ".join(f"{sizes.get(v.size, v.size)}: {money(v.price)}" for v in variants)
+                    variant_summary = "\n".join(describe_variants(product, variants))
+                    variant_block = f"\n{variant_summary}" if variant_summary else ""
+                    title = (
+                        f"<b>{product_emoji(product.name)} {escape(product.name)}</b>"
+                        f"\n💰 {escape(price_summary)}{variant_block}"
+                        f"\n\n{escape(product.description)}\n\n{prompt}"
+                    )
+                    rows.append([("Sevimlilardan olish" if favorite else "Sevimlilarga qo‘shish", "fav:" + product.id)])
+                    rows.append([("Orqaga", "menu"), ("Savat", "cart")])
             await state.update_data(**patch)
             await send_product_card(message, title, inline(rows), media_path, product_id=product_id, image_path=image_path)
         elif action == "fav":
@@ -303,50 +443,87 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                 exists = await db.get(m.Favorite, (user.id, value))
                 await customers.execute("favorites", "remove" if exists else "add", db, user, id=value)
             await message.answer("Sevimlilar yangilandi")
-        elif action in {"size", "temp", "flavor", "sugar", "option", "add"}:
+        elif action in {"size", "temp", "flavor", "pickqty", "sugar", "option", "add"}:
             require(bool(data.get("product_id")), "SELECTION_EXPIRED", "Mahsulotni qayta tanlang")
             async with SessionFactory.begin() as db:
                 user = await customer(db, sender.id, sender.full_name)
                 product = await get(db, m.Product, data["product_id"])
+                category = await get(db, m.Category, product.category_id)
+                require(product.active and category.active, "UNAVAILABLE", "Mahsulot faol emas")
+                variants = (await db.scalars(select(m.Variant).where(m.Variant.product_id == product.id).order_by(m.Variant.price, m.Variant.size))).all()
+                require(bool(variants), "UNPRICED_PRODUCT", "Narx hali tasdiqlanmagan")
+                updated_data = dict(data)
                 if action == "size":
-                    await state.update_data(size=value)
-                    rows = [[("Issiq" if t == "HOT" else "Sovuq", "temp:"+t)] for t in product.temperatures]
-                    text = "🌡 Ichimlik qanday bo‘lsin?\n\n🔥 Issiq yoki 🧊 sovuq — tanlov sizdan!"
+                    require(any(v.size == value for v in variants), "INVALID_SIZE", "Hajm mavjud emas")
+                    updated_data["size"] = value
+                    updated_data["picked_size"] = True
+                    await state.update_data(size=value, picked_size=True)
                 elif action == "temp":
                     require(value in product.temperatures, "INVALID_TEMPERATURE", "Harorat mavjud emas")
-                    await state.update_data(temperature=value)
-                    rows = [[(flavor, "flavor:"+str(index))] for index, flavor in enumerate(product.flavors)]
-                    text = "☕ Ta’mni tanlang:"
+                    updated_data["temperature"] = value
+                    updated_data["picked_temp"] = True
+                    await state.update_data(temperature=value, picked_temp=True)
                 elif action == "flavor":
                     index = int(value)
                     require(0 <= index < len(product.flavors), "INVALID_FLAVOR", "Ta’m mavjud emas")
-                    await state.update_data(flavor=product.flavors[index])
-                    rows = [[(str(sugar), "sugar:"+str(sugar))] for sugar in product.sugar_levels]
-                    text = "🍬 Qancha shakar qo‘shamiz?"
+                    chosen_flavor = product.flavors[index]
+                    updated_data["flavor"] = chosen_flavor
+                    updated_data["picked_flavor"] = True
+                    await state.update_data(flavor=chosen_flavor, picked_flavor=True)
+                elif action == "pickqty":
+                    qty_delta = int(value)
+                    if qty_delta == 0:
+                        return
+                    qty = max(1, min(99, int(updated_data.get("quantity", 1)) + qty_delta))
+                    updated_data["quantity"] = qty
+                    await state.update_data(quantity=qty)
                 elif action in {"sugar", "option"}:
-                    selected = list(data.get("option_ids", []))
+                    selected = list(updated_data.get("option_ids", []))
                     if action == "sugar":
-                        await state.update_data(sugar=int(value))
+                        sugar_val = int(value)
+                        require(sugar_val in product.sugar_levels, "INVALID_COMBINATION", "Tanlov noto‘g‘ri")
+                        updated_data["sugar"] = sugar_val
+                        await state.update_data(sugar=sugar_val)
                     elif value in selected:
                         selected.remove(value)
+                        updated_data["option_ids"] = selected
+                        await state.update_data(option_ids=selected)
                     else:
                         selected.append(value)
-                    await state.update_data(option_ids=selected)
-                    options = (await db.scalars(select(m.ProductOption).where(m.ProductOption.active.is_(True)).order_by(m.ProductOption.name))).all()
-                    rows = [[(("✓ " if o.id in selected else "")+f"{o.name} · +{money(o.price)}", "option:"+o.id)] for o in options if not o.product_ids or product.id in o.product_ids]
-                    rows.append([("Savatga saqlash", "add")])
-                    text = "✨ Kofengizga yana nima qo‘shamiz?\n\nIstasangiz qo‘shimcha tanlang yoki savatga o‘ting."
-                else:
-                    item_data = {key: data[key] for key in ("product_id", "size", "temperature", "sugar", "option_ids", "quantity")}
-                    item_data["flavor"] = data.get("flavor", "Klassik")
-                    if data.get("edit_item"):
-                        await customers.execute("cart", "update", db, user, id=data["edit_item"], body=s.CartItemPatch(**item_data, version=data["edit_version"]))
+                        updated_data["option_ids"] = selected
+                        await state.update_data(option_ids=selected)
+
+                if action == "add":
+                    item_data = {
+                        "product_id": updated_data["product_id"],
+                        "size": updated_data.get("size") or variants[0].size,
+                        "temperature": updated_data.get("temperature") or ordered_temperatures(product.temperatures)[0],
+                        "flavor": updated_data.get("flavor") or product.flavors[0],
+                        "sugar": updated_data.get("sugar", product.sugar_levels[0]),
+                        "option_ids": list(updated_data.get("option_ids", [])),
+                        "quantity": max(1, min(99, int(updated_data.get("quantity", 1)))),
+                    }
+                    if updated_data.get("edit_item"):
+                        await customers.execute("cart", "update", db, user, id=updated_data["edit_item"], body=s.CartItemPatch(**item_data, version=updated_data["edit_version"]))
                     else:
                         await customers.execute("cart", "add", db, user, body=s.CartItemIn(**item_data))
-                    rows, text = [[("Savat", "cart"), ("Yana kofe tanlash", "categories")]], "✅ Ajoyib! Ichimlik savatingizga qo‘shildi.\n\nDavom etamizmi yoki buyurtmani rasmiylashtiramizmi?"
+                    rows, text = [[("Savat", "cart"), ("Yana kofe tanlash", "menu")]], "✅ Ajoyib! Ichimlik savatingizga qo‘shildi.\n\nDavom etamizmi yoki buyurtmani rasmiylashtiramizmi?"
+                elif action == "pickqty":
+                    text, rows = quantity_controls(product, variants, updated_data)
+                else:
+                    step = next_variant_step(product, variants, updated_data)
+                    if step is not None:
+                        text, rows = step
+                        rows.append([("Orqaga", "menu"), ("Savat", "cart")])
+                    else:
+                        text, rows = quantity_controls(product, variants, updated_data)
             if action == "add":
-                await state.update_data(product_id=None, edit_item=None)
-            await message.answer(text, reply_markup=inline(rows))
+                await state.update_data(product_id=None, edit_item=None, edit_version=None, picked_size=False, picked_temp=False, picked_flavor=False, quantity=1)
+                await message.answer(text, reply_markup=inline(rows))
+            elif action == "pickqty":
+                await edit_or_answer_card(message, text, inline(rows))
+            else:
+                await message.answer(text, parse_mode="HTML", reply_markup=inline(rows))
         elif action in {"cart", "qty", "remove", "repeat"}:
             if action != "cart":
                 async with SessionFactory.begin() as db:

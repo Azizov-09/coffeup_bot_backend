@@ -1,3 +1,4 @@
+import inspect
 import io
 import logging
 from functools import lru_cache
@@ -22,6 +23,40 @@ from PIL import Image
 from app.core.business import display_contact_phone
 
 LOG = logging.getLogger(__name__)
+PRODUCT_EMOJIS: dict[str, str] = {
+    "sutli kokteyl": "🥛",
+    "shokoladli kokteyl": "🍫",
+    "moxito": "🍹",
+    "mojito": "🍹",
+    "amerikano": "☕",
+    "americano": "☕",
+    "latte": "☕",
+    "kapuchino": "☕",
+    "cappuccino": "☕",
+    "ays latte": "🧊",
+    "ice latte": "🧊",
+    "iced latte": "🧊",
+    "espresso": "☕",
+    "medovik": "🍰",
+    "brauni": "🍫",
+    "brownie": "🍫",
+    "kruasan": "🥐",
+    "croissant": "🥐",
+    "pirog": "🥧",
+    "paxlava": "🍯",
+    "baklava": "🍯",
+    "choco fruit": "🍓",
+    "bardak choy": "🫖",
+    "limon choy": "🍋",
+}
+
+
+def product_emoji(name: str) -> str:
+    return PRODUCT_EMOJIS.get(name.strip().lower(), "☕")
+
+
+def product_button_label(name: str) -> str:
+    return f"{product_emoji(name)} {name}"
 
 MENU_ITEMS = [
     [("☕", "Kofe buyurtma qilish", "primary"), ("🛒", "Mening savatim", "success")],
@@ -105,20 +140,23 @@ async def send_styled(method, *args, reply_markup: InlineKeyboardMarkup, **kwarg
 def button(label: str, data: str) -> InlineKeyboardButton:
     action, _, value = data.partition(":")
     icons = {
-        "branch": "📍", "category": "☕", "product": "☕", "page": "➡️",
+        "branch": "📍", "branches": "📍", "category": "☕", "product": "☕", "page": "➡️",
+        "menupage": "⬅️" if "Oldingi" in label else "➡️",
+        "menu": "⬅️" if "Orqaga" in label else "☕",
         "categories": "📋", "cart": "🛒", "edit": "✏️", "remove": "🗑️",
         "checkout": "🛍️", "pay": "💳", "receipt": "🧾", "cancel": "✖️",
         "review": "⭐", "repeat": "🔄", "orderpage": "📦", "size": "🥤",
-        "fav": "❤️", "temp": "🔥" if value == "HOT" else "🧊",
+        "flavor": "☕", "fav": "❤️", "temp": "🔥" if value == "HOT" else "🧊",
         "sugar": "🍬", "option": "✅" if label.startswith("✓") else "➕",
         "add": "🛒", "fulfill": "🚶" if value == "PICKUP" else "🛵",
         "saved": "📍", "confirm": "✅", "consent": "🔕" if value == "0" else "🔔",
         "qty": "➖" if value.endswith(":-1") else "➕",
+        "pickqty": "➖" if value == "-1" else ("➕" if value == "1" else "📦"),
     }
     style = "primary"
     if action in {"add", "confirm", "checkout", "pay"} or (action == "option" and label.startswith("✓")):
         style = "success"
-    if action in {"cancel", "remove"} or (action == "qty" and value.endswith(":-1")):
+    if action in {"cancel", "remove"} or (action == "qty" and value.endswith(":-1")) or (action == "pickqty" and value == "-1"):
         style = "danger"
     if action == "qty":
         label = "Kamaytirish" if value.endswith(":-1") else "Ko‘paytirish"
@@ -126,6 +164,13 @@ def button(label: str, data: str) -> InlineKeyboardButton:
         label = "Shakarsiz" if value == "0" else f"{value} qoshiq shakar"
     elif action == "option":
         label = label.removeprefix("✓ ")
+    elif action == "product":
+        has_emoji_prefix = bool(label) and ord(label[0]) >= 0x2000
+        text = label if has_emoji_prefix else product_button_label(label)
+        return InlineKeyboardButton(text=text, callback_data=data, style=style)
+    elif action == "pickqty":
+        text = icons["pickqty"] if value in {"-1", "1"} else label
+        return InlineKeyboardButton(text=text, callback_data=data, style=style)
     return InlineKeyboardButton(text=f"{icons.get(action, '🔹')} {label}", callback_data=data, style=style)
 
 
@@ -204,6 +249,41 @@ async def send_product_preview(
             type(exc).__name__,
             exc,
         )
+
+
+async def edit_or_answer_card(message: Message, text: str, reply_markup: InlineKeyboardMarkup) -> None:
+    """Edit message caption/text in place when supported, else send a fresh message."""
+    if message.photo and inspect.iscoroutinefunction(getattr(message, "edit_caption", None)):
+        try:
+            await send_styled(
+                message.edit_caption,
+                caption=html_pages(text, 1000)[0],
+                parse_mode="HTML",
+                reply_markup=reply_markup,
+            )
+            return
+        except TelegramBadRequest as exc:
+            msg_err = str(exc).lower()
+            if "message is not modified" in msg_err:
+                return
+            if "can't be edited" not in msg_err and "not found" not in msg_err:
+                raise
+    elif message.text and inspect.iscoroutinefunction(getattr(message, "edit_text", None)):
+        try:
+            await send_styled(
+                message.edit_text,
+                html_pages(text, 3900)[0],
+                parse_mode="HTML",
+                reply_markup=reply_markup,
+            )
+            return
+        except TelegramBadRequest as exc:
+            msg_err = str(exc).lower()
+            if "message is not modified" in msg_err:
+                return
+            if "can't be edited" not in msg_err and "not found" not in msg_err:
+                raise
+    await send_styled(message.answer, html_pages(text, 3900)[0], parse_mode="HTML", reply_markup=reply_markup)
 
 
 MENU = ReplyKeyboardMarkup(keyboard=[
