@@ -17,10 +17,10 @@ from sqlalchemy.exc import IntegrityError
 from app.bot import admin as bot_admin
 from app.bot.ui import html_pages, send_styled
 from app.bot.worker import deliver_one
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.core.errors import DomainError
 from app.db import models as m
-from app.modules import orders, telegram_admin
+from app.modules import files, orders, telegram_admin
 from app.seeders import real
 from app.seeders.base import identity
 from tests.conftest import checkout_data, create_order, login
@@ -547,5 +547,161 @@ async def test_auth_profile_exposes_real_telegram_status_without_hardcoding(clie
     unlinked_me = (await client.get('/api/v1/auth/me')).json()
     assert unlinked_me['telegram_linked'] is False
     assert unlinked_me['telegram_username'] is None
+
+
+async def test_packaged_product_images_fallback_and_restore_preserve_custom_and_business_data(client, seed, factory, tmp_path, monkeypatch):
+    storage = tmp_path / "storage"
+    storage.mkdir()
+    monkeypatch.setattr(files, "settings", lambda: SimpleNamespace(storage_path=storage))
+    monkeypatch.setattr(real, "settings", lambda: SimpleNamespace(environment="test", storage_path=storage))
+
+    report = await real.run(factory=factory)
+    assert report["products_created"] == 16
+    assert len(report["images_available"]) == 16 and not report["images_missing"]
+
+    await login(client, "customer")
+    order = await create_order(client, seed, key="media-preserve-order")
+
+    async with factory.begin() as db:
+        latte_variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == identity("real:product:iced-latte")))
+        assert latte_variant is not None
+        latte_variant.price = 27000
+        packaged_products = list(
+            (await db.scalars(select(m.Product).join(m.SeedRecord, m.SeedRecord.resource_id == m.Product.id).where(m.SeedRecord.key.like("real:product:%")))).all()
+        )
+    assert len(packaged_products) == 16
+    active_ids = {identity("real:product:espresso"), identity("real:product:iced-latte"), identity("real:product:mojito")}
+    assert {p.id for p in packaged_products if p.active} == active_ids
+    assert sum(1 for p in packaged_products if not p.active) == 13
+    assert all(p.image_path and p.image_path.startswith("catalog-") and p.image_path.endswith(".webp") for p in packaged_products)
+
+    # Simulate missing packaged image files in STORAGE_PATH (e.g. cold Render disk or missing deploy files).
+    for path in storage.glob("*.webp"):
+        path.unlink()
+    assert not list(storage.iterdir())
+
+    await client.post("/api/v1/auth/logout")
+    client.headers.pop("X-CSRF-Token", None)
+    for p in packaged_products:
+        res = await client.get(f"/api/v1/products/{p.id}/image")
+        if p.active:
+            assert res.status_code == 200
+            assert res.headers["content-type"] == "image/webp"
+            assert real.catalog_image_name(res.content) == p.image_path
+        else:
+            assert res.status_code == 404
+
+    await login(client, "admin")
+    for p in packaged_products:
+        res = await client.get(f"/api/v1/products/{p.id}/image")
+        assert res.status_code == 200
+        assert res.headers["content-type"] == "image/webp"
+        assert real.catalog_image_name(res.content) == p.image_path
+
+    # Administrator custom image upload uses persistent storage and must survive restarts.
+    custom_id = identity("real:product:espresso")
+    espresso = next(p for p in packaged_products if p.id == custom_id)
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (160, 82, 45)).save(buf, format="PNG")
+    upload = await client.post(
+        f"/api/v1/products/{custom_id}/image",
+        params={"version": espresso.version},
+        files={"file": ("custom-espresso.png", buf.getvalue(), "image/png")},
+    )
+    assert upload.status_code == 200, upload.text
+    async with factory() as db:
+        updated = await db.get(m.Product, custom_id)
+        assert updated is not None and updated.image_path
+        custom_name = updated.image_path
+        assert custom_name.endswith(".png") and not custom_name.startswith("catalog-")
+    assert (storage / custom_name).is_file()
+    custom_res = await client.get(f"/api/v1/products/{custom_id}/image")
+    assert custom_res.status_code == 200 and custom_res.headers["content-type"] == "image/png"
+
+    # Simulate restart startup seeder when .webp files are absent while custom PNG persists on disk.
+    for path in storage.glob("*.webp"):
+        path.unlink()
+    restarted = await real.run(factory=factory, allow_production=True)
+    assert restarted["products_skipped"] == 16
+    assert restarted["images_restored"] == 15
+    for p in packaged_products:
+        if p.id != custom_id:
+            assert p.image_path and (storage / p.image_path).is_file()
+    assert (storage / custom_name).is_file()
+    after_restart = await client.get(f"/api/v1/products/{custom_id}/image")
+    assert after_restart.status_code == 200 and after_restart.headers["content-type"] == "image/png"
+
+    # Confirmed price edits, orders, payments, and custom image path must remain intact.
+    async with factory() as db:
+        preserved_variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == identity("real:product:iced-latte")))
+        assert preserved_variant is not None and preserved_variant.price == 27000
+        preserved_order = await db.get(m.Order, order["id"])
+        preserved_payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == order["id"]))
+        assert preserved_order is not None and preserved_order.total == order["total"]
+        assert preserved_payment is not None and preserved_payment.amount == order["total"]
+        assert (await db.get(m.Product, custom_id)).image_path == custom_name
+
+    # Missing custom admin upload must fail closed (404) instead of serving a stale seed image.
+    (storage / custom_name).unlink()
+    assert (await client.get(f"/api/v1/products/{custom_id}/image")).status_code == 404
+
+
+async def test_packaged_image_path_security_rejects_traversal_and_invalid_slots(client, seed, factory, tmp_path, monkeypatch):
+    storage = tmp_path / "storage"
+    storage.mkdir()
+    monkeypatch.setattr(files, "settings", lambda: SimpleNamespace(storage_path=storage))
+
+    for bad in (None, "", ".", "..", "../alembic.ini", "sub/catalog-abc.webp", "catalog-../secret.webp", "not-catalog.webp", "catalog-deadbeef.png"):
+        assert files.try_resolve(bad) is None
+        assert real.resolve_packaged_image(bad, identity("real:product:espresso")) is None
+
+    async with factory.begin() as db:
+        product = await db.get(m.Product, seed["product"])
+        assert product is not None
+        product.image_path = "../../alembic.ini"
+    assert (await client.get(f"/api/v1/products/{seed['product']}/image")).status_code == 404
+
+
+async def test_bot_token_config_and_existing_telegram_id_5098008350_binding(client, seed, factory, monkeypatch):
+    monkeypatch.setattr(bot_admin, "SessionFactory", factory)
+    synthetic_token = "9088690483:SyntheticTestSecretToken_DoNotUse000"
+    cfg = Settings(
+        _env_file=None,
+        environment="production",
+        cookie_secure=True,
+        database_url="postgresql+asyncpg://coffeeup@127.0.0.1:5432/coffeeup_test",
+        bot_token=synthetic_token,
+        seed_real_catalog=True,
+    )
+    assert cfg.bot_token.split(":", 1)[0] == "9088690483"
+
+    async with factory.begin() as db:
+        admin_user = await db.get(m.User, seed["admin"])
+        assert admin_user is not None
+        admin_user.telegram_id = 5098008350
+        admin_user.telegram_username = "@azizov_admin"
+
+    async with factory() as db:
+        resolved = await telegram_admin.principal(db, 5098008350)
+        assert resolved is not None and resolved.id == seed["admin"] and resolved.role == "ADMIN"
+
+    allowed_msg = message("/admin", telegram_id=5098008350)
+    allowed_msg.chat.id = 5098008350
+    allowed_msg.from_user.username = "azizov_admin"
+    await bot_admin.on_message(allowed_msg, context(), AsyncMock(spec=Bot))
+    assert "COFFEEUP | ADMIN" in allowed_msg.answer.call_args.args[0]
+
+    denied_msg = message("/admin", telegram_id=5098008351)
+    denied_msg.chat.id = 5098008351
+    denied_msg.from_user.username = "stranger"
+    await bot_admin.on_message(denied_msg, context(), AsyncMock(spec=Bot))
+    assert "ruxsati" in denied_msg.answer.call_args.args[0]
+
+    await login(client, "admin")
+    me = (await client.get("/api/v1/auth/me")).json()
+    assert me["telegram_linked"] is True
+    assert me["telegram_username"] == "@azizov_admin"
+    assert "5098008350" not in str(me) and synthetic_token not in str(me)
+
 
 

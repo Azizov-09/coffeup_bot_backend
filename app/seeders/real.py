@@ -16,7 +16,44 @@ from app.modules import orders
 from app.seeders.base import identity
 
 ROOT = Path(__file__).parent
+IMAGES_ROOT = (ROOT / "images").resolve()
 MANIFEST = json.loads((ROOT / "real_catalog.json").read_text(encoding="utf-8"))
+
+
+def catalog_image_name(data: bytes) -> str:
+    return "catalog-" + hashlib.sha256(data).hexdigest()[:40] + ".webp"
+
+
+def _build_packaged_maps() -> tuple[dict[str, Path], dict[str, Path]]:
+    by_name: dict[str, Path] = {}
+    by_product_id: dict[str, Path] = {}
+    for entry in MANIFEST["products"]:
+        filename = entry.get("image_filename")
+        if not filename or Path(filename).name != filename:
+            continue
+        path = (IMAGES_ROOT / filename).resolve()
+        if path.parent != IMAGES_ROOT or not path.is_file():
+            continue
+        by_name[catalog_image_name(path.read_bytes())] = path
+        by_product_id[identity("real:product:" + entry["slug"])] = path
+    return by_name, by_product_id
+
+
+_PACKAGED_BY_NAME, _PACKAGED_BY_PRODUCT_ID = _build_packaged_maps()
+
+
+def resolve_packaged_image(image_path: str | None, product_id: str | None = None) -> Path | None:
+    if not image_path or Path(image_path).name != image_path:
+        return None
+    if not (image_path.startswith("catalog-") and image_path.endswith(".webp")):
+        return None
+    candidate = _PACKAGED_BY_NAME.get(image_path)
+    if candidate is None and product_id:
+        candidate = _PACKAGED_BY_PRODUCT_ID.get(product_id)
+    if candidate is None:
+        return None
+    resolved = candidate.resolve()
+    return resolved if resolved.parent == IMAGES_ROOT and resolved.is_file() else None
 
 
 def image_bytes(filename: str) -> bytes | None:
@@ -35,7 +72,7 @@ def image_bytes(filename: str) -> bytes | None:
 async def run(*, dry_run=False, update=False, archive_demo=False, allow_production=False, factory: Any = SessionFactory):
     require(settings().environment != "production" or allow_production, "PRODUCTION_SEED_DISABLED", "Production uchun --allow-production talab qilinadi")
     require(not archive_demo or settings().environment != "production", "PRODUCTION_CLEANUP_DISABLED", "Production demo tozalash avtomatik bajarilmaydi")
-    report: dict[str, Any] = {"categories_created": 0, "products_created": 0, "products_updated": 0, "products_skipped": 0, "active_products": 0, "draft_products": 0, "archived_demo": 0, "images_available": [], "images_missing": [], "price_confirmation_required": [], "dry_run": dry_run}
+    report: dict[str, Any] = {"categories_created": 0, "products_created": 0, "products_updated": 0, "products_skipped": 0, "active_products": 0, "draft_products": 0, "archived_demo": 0, "images_restored": 0, "images_available": [], "images_missing": [], "price_confirmation_required": [], "dry_run": dry_run}
     async with factory() as db:
         async with db.begin():
             await orders.finance_lock(db)
@@ -84,18 +121,28 @@ async def run(*, dry_run=False, update=False, archive_demo=False, allow_producti
                         if not await db.get(m.ProductAvailability, (product.id, branch.id)):
                             db.add(m.ProductAvailability(product_id=product.id, branch_id=branch.id))
                 assert product is not None
-                if data and (not product.image_path or update):
-                    # Content-addressed names are stable; assets ship in the image and are
-                    # copied into the existing persistent media root, never receipt paths.
-                    name = 'catalog-'+hashlib.sha256(data).hexdigest()[:40]+'.webp'
-                    if not dry_run:
-                        root = settings().storage_path
-                        root.mkdir(parents=True, exist_ok=True)
-                        target = root / name
-                        if not target.exists():
-                            with target.open('xb') as handle:
-                                handle.write(data)
-                    product.image_path = name
+                if data:
+                    # Content-addressed names are stable; restore missing packaged assets
+                    # into persistent storage without overwriting custom admin uploads.
+                    name = catalog_image_name(data)
+                    is_packaged_slot = not product.image_path or (
+                        product.image_path.startswith("catalog-") and product.image_path.endswith(".webp")
+                    )
+                    if is_packaged_slot or update:
+                        if not dry_run:
+                            root = settings().storage_path
+                            root.mkdir(parents=True, exist_ok=True)
+                            target = root / name
+                            if not target.is_file():
+                                try:
+                                    with target.open("xb") as handle:
+                                        handle.write(data)
+                                    if product.image_path:
+                                        report["images_restored"] += 1
+                                except FileExistsError:
+                                    pass
+                        if not product.image_path or update or product.image_path != name:
+                            product.image_path = name
                 report['active_products' if product.active else 'draft_products'] += 1
             if archive_demo:
                 real_ids = set((await db.scalars(select(m.SeedRecord.resource_id).where(m.SeedRecord.key.like('real:%')))).all())

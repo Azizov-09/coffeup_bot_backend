@@ -93,8 +93,16 @@ def store(data: bytes, extension: str) -> tuple[str, str]:
     return name, hashlib.sha256(data).hexdigest()
 
 
-def resolve(name: str) -> Path:
+def try_resolve(name: str | None) -> Path | None:
+    if not name or Path(name).name != name or name in {".", ".."}:
+        return None
     root = settings().storage_path.resolve()
     path = (root / name).resolve()
-    require(path.parent == root and path.is_file(), "NOT_FOUND", "Fayl topilmadi", 404)
+    return path if path.parent == root and path.is_file() else None
+
+
+def resolve(name: str) -> Path:
+    path = try_resolve(name)
+    require(path is not None, "NOT_FOUND", "Fayl topilmadi", 404)
+    assert path is not None
     return path

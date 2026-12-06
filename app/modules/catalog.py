@@ -56,7 +56,16 @@ async def execute(resource: str, action: str, db: AsyncSession, actor: m.User | 
         require(entity.active or (actor is not None and actor.role == "ADMIN"), "NOT_FOUND", "Ma’lumot topilmadi", 404)
         if action == "image_file":
             require(bool(entity.image_path), "NOT_FOUND", "Rasm mavjud emas", 404)
-            return FileResponse(files.resolve(entity.image_path), media_type="image/webp" if entity.image_path.endswith(".webp") else "image/png")
+            target = files.try_resolve(entity.image_path)
+            if target is None and resource == "products":
+                from app.seeders.real import resolve_packaged_image
+
+                target = resolve_packaged_image(entity.image_path, entity.id)
+            require(target is not None, "NOT_FOUND", "Fayl topilmadi", 404)
+            assert target is not None
+            suffix = target.suffix.lower()
+            media_type = "image/webp" if suffix == ".webp" else "image/jpeg" if suffix in {".jpg", ".jpeg"} else "image/png"
+            return FileResponse(target, media_type=media_type)
         return await product_out(db, entity) if resource == "products" else entity
     assert actor is not None
     validated = await files.validate(file, images_only=True) if file else None
