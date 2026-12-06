@@ -1,9 +1,15 @@
+import io
+import logging
+from functools import lru_cache
 from html import escape
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any
 
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import (
+    BufferedInputFile,
+    FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
@@ -11,8 +17,11 @@ from aiogram.types import (
     ReplyKeyboardMarkup,
 )
 from aiogram.utils.formatting import PhoneNumber, Text
+from PIL import Image
 
 from app.core.business import display_contact_phone
+
+LOG = logging.getLogger(__name__)
 
 MENU_ITEMS = [
     [("☕", "Kofe buyurtma qilish", "primary"), ("🛒", "Mening savatim", "success")],
@@ -122,6 +131,79 @@ def button(label: str, data: str) -> InlineKeyboardButton:
 
 def inline(rows: list[list[tuple[str, str]]]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[button(label, data) for label, data in row] for row in rows])
+
+
+@lru_cache(maxsize=64)
+def _webp_to_jpeg(path_str: str, mtime_ns: int, size: int) -> bytes:
+    with Image.open(path_str) as im:
+        buf = io.BytesIO()
+        im.convert("RGB").save(buf, format="JPEG", quality=88)
+        return buf.getvalue()
+
+
+def product_photo_input(path: Path) -> BufferedInputFile | FSInputFile:
+    """Convert .webp assets to JPEG for broad Telegram sendPhoto compatibility."""
+    if path.suffix.lower() == ".webp":
+        stat = path.stat()
+        return BufferedInputFile(_webp_to_jpeg(str(path), stat.st_mtime_ns, stat.st_size), filename=f"{path.stem}.jpg")
+    return FSInputFile(path)
+
+
+async def send_product_card(
+    message: Message,
+    text: str,
+    reply_markup: InlineKeyboardMarkup,
+    media_path: Path | None,
+    *,
+    product_id: str = "",
+    image_path: str | None = None,
+) -> None:
+    """Send product photo with details, or cleanly fall back to text without interrupting ordering."""
+    if media_path is not None:
+        try:
+            photo = product_photo_input(media_path)
+            await send_styled(
+                message.answer_photo,
+                photo,
+                caption=html_pages(text, 1000)[0],
+                parse_mode="HTML",
+                reply_markup=reply_markup,
+            )
+            return
+        except (TelegramAPIError, OSError, ValueError) as exc:
+            LOG.warning(
+                "Telegram product photo failed; falling back to text product_id=%s image_path=%r resolved=%s error_type=%s error=%s",
+                product_id,
+                image_path,
+                media_path,
+                type(exc).__name__,
+                exc,
+            )
+    await send_styled(message.answer, html_pages(text, 3900)[0], parse_mode="HTML", reply_markup=reply_markup)
+
+
+async def send_product_preview(
+    message: Message,
+    media_path: Path | None,
+    *,
+    caption: str,
+    product_id: str = "",
+    image_path: str | None = None,
+) -> None:
+    """Best-effort preview photo for admin product views; logs errors without blocking card."""
+    if media_path is None:
+        return
+    try:
+        await message.answer_photo(product_photo_input(media_path), caption=caption, parse_mode="HTML")
+    except (TelegramAPIError, OSError, ValueError) as exc:
+        LOG.warning(
+            "Telegram admin product photo failed product_id=%s image_path=%r resolved=%s error_type=%s error=%s",
+            product_id,
+            image_path,
+            media_path,
+            type(exc).__name__,
+            exc,
+        )
 
 
 MENU = ReplyKeyboardMarkup(keyboard=[

@@ -13,7 +13,7 @@ from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, Inli
 from fastapi import UploadFile
 from sqlalchemy import func, select
 
-from app.bot.ui import html_pages, money, send_styled
+from app.bot.ui import html_pages, money, send_product_preview, send_styled
 from app.core.config import settings
 from app.core.errors import DomainError, require
 from app.db import models as m
@@ -364,8 +364,7 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                 if product.active or payload['variants']:
                     rows.append([("O‘chirish" if product.active else "Faollashtirish", f"toggle:{product.id}:{product.version}")])
                 rows += [[("📷 Rasmni almashtirish", f"photo:{product.id}:{product.version}")]]+HOME
-                if product.image_path:
-                    await message.answer_photo(FSInputFile(files.resolve(product.image_path)), caption=escape(product.name), parse_mode="HTML")
+                await send_product_preview(message, catalog.resolve_product_image(product), caption=escape(product.name), product_id=product.id, image_path=product.image_path)
                 result = (text, rows)
             elif action in {"price", "photo", "toggle"}:
                 product = await get(db, m.Product, parts[1])

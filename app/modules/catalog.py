@@ -1,3 +1,5 @@
+import logging
+from pathlib import Path
 from typing import Any
 
 from fastapi import UploadFile
@@ -5,6 +7,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.errors import require
 from app.db import models as m
 from app.modules import files, orders
@@ -12,6 +15,32 @@ from app.modules import schemas as s
 from app.modules.common import audit, get, paginate, version
 
 MODELS: dict[str, Any] = {"categories": m.Category, "products": m.Product, "options": m.ProductOption, "branches": m.Branch, "promos": m.Promo}
+LOG = logging.getLogger(__name__)
+
+
+def resolve_product_image(product: m.Product) -> Path | None:
+    """Resolve product media from storage first, then packaged catalog assets."""
+    image_path = product.image_path
+    if not image_path:
+        return None
+    target = files.try_resolve(image_path)
+    if target is not None:
+        return target
+    from app.seeders.real import resolve_packaged_image
+
+    target = resolve_packaged_image(image_path, product.id)
+    if target is not None:
+        return target
+    LOG.warning(
+        "Product media unavailable product_id=%s image_path=%r storage_path=%s reason=%s",
+        product.id,
+        image_path,
+        settings().storage_path,
+        "packaged_asset_missing"
+        if image_path.startswith("catalog-") and image_path.endswith(".webp")
+        else "storage_file_missing_or_invalid",
+    )
+    return None
 
 
 async def product_out(db: AsyncSession, product: m.Product) -> dict[str, Any]:
@@ -56,11 +85,7 @@ async def execute(resource: str, action: str, db: AsyncSession, actor: m.User | 
         require(entity.active or (actor is not None and actor.role == "ADMIN"), "NOT_FOUND", "Ma’lumot topilmadi", 404)
         if action == "image_file":
             require(bool(entity.image_path), "NOT_FOUND", "Rasm mavjud emas", 404)
-            target = files.try_resolve(entity.image_path)
-            if target is None and resource == "products":
-                from app.seeders.real import resolve_packaged_image
-
-                target = resolve_packaged_image(entity.image_path, entity.id)
+            target = resolve_product_image(entity) if resource == "products" else files.try_resolve(entity.image_path)
             require(target is not None, "NOT_FOUND", "Fayl topilmadi", 404)
             assert target is not None
             suffix = target.suffix.lower()

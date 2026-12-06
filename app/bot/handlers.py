@@ -1,10 +1,12 @@
 """Telegram transport: collect choices, call the same application services as HTTP."""
 import io
+import logging
 import secrets
 from html import escape
 from typing import Any
 
 from aiogram import Bot, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
     CallbackQuery,
@@ -22,19 +24,21 @@ from app.bot.ui import (
     LOCATION,
     MENU,
     answer_with_contact,
-    html_pages,
     inline,
     money,
     normalize_menu_text,
+    send_product_card,
 )
+from app.core.config import settings
 from app.core.errors import DomainError, require
 from app.db import models as m
 from app.db.session import SessionFactory
-from app.modules import customers, files, orders, payments
+from app.modules import catalog, customers, files, orders, payments
 from app.modules import schemas as s
 from app.modules.business import contact_phone
 from app.modules.common import get
 
+LOG = logging.getLogger(__name__)
 router = Router()
 
 
@@ -284,16 +288,15 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                 sizes = {"S": "Kichik", "M": "O‘rtacha", "L": "Katta", "U": "Bir porsiya"}
                 rows = [[(f"{sizes.get(v.size, v.size)} · {v.size} — {money(v.price)}", "size:"+v.size)] for v in variants]
                 patch: dict[str, Any] = {"product_id": value, "flavor": edit.flavor if edit else product.flavors[0], "option_ids": [], "edit_item": edit.id if edit else None, "edit_version": edit.version if edit else None, "quantity": edit.quantity if edit else 1}
-                title = "<b>☕ "+escape(product.name)+"</b>\n\n"+escape(product.description)+"\n\n🥤 Porsiya yoki o‘lchamni tanlang:"
-                image_path = product.image_path
+                price_summary = ", ".join(f"{sizes.get(v.size, v.size)}: {money(v.price)}" for v in variants)
+                title = f"<b>☕ {escape(product.name)}</b>\n💰 {escape(price_summary)}\n\n{escape(product.description)}\n\n🥤 Porsiya yoki o‘lchamni tanlang:"
+                media_path = catalog.resolve_product_image(product)
+                product_id, image_path = product.id, product.image_path
                 favorite = await db.get(m.Favorite, (user.id, product.id))
                 rows.append([("Sevimlilardan olish" if favorite else "Sevimlilarga qo‘shish", "fav:"+product.id)])
                 rows.append([("Menyuga qaytish", "categories"), ("Savat", "cart")])
             await state.update_data(**patch)
-            if image_path:
-                await message.answer_photo(FSInputFile(files.resolve(image_path)), caption=html_pages(title, 1000)[0], parse_mode="HTML", reply_markup=inline(rows))
-            else:
-                await message.answer(title, parse_mode="HTML", reply_markup=inline(rows))
+            await send_product_card(message, title, inline(rows), media_path, product_id=product_id, image_path=image_path)
         elif action == "fav":
             async with SessionFactory.begin() as db:
                 user = await customer(db, sender.id, sender.full_name)
@@ -426,7 +429,14 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
             await state.set_state("receipt")
             await answer_with_contact(message, text, phone)
             if qr:
-                await message.answer_document(FSInputFile(files.resolve(qr)), caption="QR faylini saqlab, bank ilovasida ochishingiz mumkin")
+                qr_file = files.try_resolve(qr)
+                if qr_file is None:
+                    LOG.warning("Payment QR file unavailable payment_id=%s qr_path=%r storage_path=%s", value, qr, settings().storage_path)
+                else:
+                    try:
+                        await message.answer_document(FSInputFile(qr_file), caption="QR faylini saqlab, bank ilovasida ochishingiz mumkin")
+                    except (TelegramAPIError, OSError) as exc:
+                        LOG.warning("Telegram QR send failed payment_id=%s qr_path=%r error_type=%s error=%s", value, qr, type(exc).__name__, exc)
         elif action in {"cancel", "review"}:
             async with SessionFactory.begin() as db:
                 user = await customer(db, sender.id, sender.full_name)
@@ -445,4 +455,5 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                 user.version += 1
             await message.answer("Reklama roziligi yangilandi")
     except (DomainError, ValidationError, IntegrityError, ValueError, KeyError) as exc:
+        LOG.warning("Bot callback failed action=%s value=%s error_type=%s detail=%s", action, value, type(exc).__name__, exc)
         await message.answer(exc.message if isinstance(exc, DomainError) else "Tanlovni qayta tekshiring yoki /start orqali boshlang")
