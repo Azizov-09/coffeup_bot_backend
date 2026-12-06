@@ -59,9 +59,8 @@ async def show_products(message: Message, branch_id: str | None = None, page: in
             select(m.Product)
             .join(m.Category, m.Category.id == m.Product.category_id)
             .where(
-                m.Product.active.is_(True),
+                m.Product.menu_visible.is_(True),
                 m.Category.active.is_(True),
-                m.Product.id.in_(select(m.Variant.product_id)),
             )
         )
         if branch_id:
@@ -393,48 +392,74 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                     value = edit.product_id
                 product = await get(db, m.Product, value)
                 category = await get(db, m.Category, product.category_id)
-                require(product.active and category.active, "UNAVAILABLE", "Mahsulot faol emas")
+                require((product.menu_visible or product.active) and category.active, "UNAVAILABLE", "Mahsulot faol emas")
                 branch_id = data.get("branch_id")
                 if branch_id:
                     avail = await db.get(m.ProductAvailability, (product.id, branch_id))
                     require(avail is None or avail.available, "PRODUCT_UNAVAILABLE", "Mahsulot ushbu filialda mavjud emas")
                 variants = (await db.scalars(select(m.Variant).where(m.Variant.product_id == value).order_by(m.Variant.price, m.Variant.size))).all()
-                require(bool(variants), "UNPRICED_PRODUCT", "Narx hali tasdiqlanmagan")
-                sizes = {"S": "Kichik", "M": "O‘rtacha", "L": "Katta", "U": "Bir porsiya"}
-                temps = ordered_temperatures(product.temperatures)
-                patch: dict[str, Any] = {
-                    "product_id": value,
-                    "size": edit.size if edit else variants[0].size,
-                    "temperature": edit.temperature if edit else temps[0],
-                    "flavor": edit.flavor if edit else product.flavors[0],
-                    "sugar": edit.sugar if edit else product.sugar_levels[0],
-                    "option_ids": list(edit.option_ids) if edit else [],
-                    "edit_item": edit.id if edit else None,
-                    "edit_version": edit.version if edit else None,
-                    "quantity": edit.quantity if edit else 1,
-                    "picked_size": len(variants) <= 1,
-                    "picked_temp": len(temps) <= 1,
-                    "picked_flavor": len(product.flavors) <= 1,
-                }
-                step = next_variant_step(product, variants, patch)
-                favorite = await db.get(m.Favorite, (user.id, product.id))
                 media_path = catalog.resolve_product_image(product)
                 product_id, image_path = product.id, product.image_path
-                if step is None:
-                    title, rows = quantity_controls(product, variants, patch)
-                    rows.insert(-1, [("Sevimlilardan olish" if favorite else "Sevimlilarga qo‘shish", "fav:" + product.id)])
-                else:
-                    prompt, rows = step
-                    price_summary = ", ".join(f"{sizes.get(v.size, v.size)}: {money(v.price)}" for v in variants)
+                orderable = product.active and bool(variants)
+                if edit is not None:
+                    require(orderable, "UNPRICED_PRODUCT", "Narx hali tasdiqlanmagan")
+                if not orderable:
                     variant_summary = "\n".join(describe_variants(product, variants))
                     variant_block = f"\n{variant_summary}" if variant_summary else ""
+                    if product.price_min is not None and product.price_max is not None:
+                        range_text = money(product.price_min) if product.price_min == product.price_max else f"{money(product.price_min).removesuffix(' so‘m')} – {money(product.price_max)}"
+                        price_line = f"💰 Narxi: {range_text}\n⏳ Aniq narx hali tasdiqlanmagan. Hozircha buyurtma berib bo‘lmaydi."
+                    else:
+                        price_line = "💰 Narxi tez orada belgilanadi"
                     title = (
                         f"<b>{product_emoji(product.name)} {escape(product.name)}</b>"
-                        f"\n💰 {escape(price_summary)}{variant_block}"
-                        f"\n\n{escape(product.description)}\n\n{prompt}"
+                        f"\n{price_line}{variant_block}"
+                        f"\n\n{escape(product.description)}"
                     )
-                    rows.append([("Sevimlilardan olish" if favorite else "Sevimlilarga qo‘shish", "fav:" + product.id)])
-                    rows.append([("Orqaga", "menu"), ("Savat", "cart")])
+                    rows: list[list[tuple[str, str]]] = [[("Orqaga", "menu"), ("Savat", "cart")]]
+                    patch: dict[str, Any] = {
+                        "product_id": None,
+                        "edit_item": None,
+                        "edit_version": None,
+                        "picked_size": False,
+                        "picked_temp": False,
+                        "picked_flavor": False,
+                        "quantity": 1,
+                    }
+                else:
+                    sizes = {"S": "Kichik", "M": "O‘rtacha", "L": "Katta", "U": "Bir porsiya"}
+                    temps = ordered_temperatures(product.temperatures)
+                    patch = {
+                        "product_id": value,
+                        "size": edit.size if edit else variants[0].size,
+                        "temperature": edit.temperature if edit else temps[0],
+                        "flavor": edit.flavor if edit else product.flavors[0],
+                        "sugar": edit.sugar if edit else product.sugar_levels[0],
+                        "option_ids": list(edit.option_ids) if edit else [],
+                        "edit_item": edit.id if edit else None,
+                        "edit_version": edit.version if edit else None,
+                        "quantity": edit.quantity if edit else 1,
+                        "picked_size": len(variants) <= 1,
+                        "picked_temp": len(temps) <= 1,
+                        "picked_flavor": len(product.flavors) <= 1,
+                    }
+                    step = next_variant_step(product, variants, patch)
+                    favorite = await db.get(m.Favorite, (user.id, product.id))
+                    if step is None:
+                        title, rows = quantity_controls(product, variants, patch)
+                        rows.insert(-1, [("Sevimlilardan olish" if favorite else "Sevimlilarga qo‘shish", "fav:" + product.id)])
+                    else:
+                        prompt, rows = step
+                        price_summary = ", ".join(f"{sizes.get(v.size, v.size)}: {money(v.price)}" for v in variants)
+                        variant_summary = "\n".join(describe_variants(product, variants))
+                        variant_block = f"\n{variant_summary}" if variant_summary else ""
+                        title = (
+                            f"<b>{product_emoji(product.name)} {escape(product.name)}</b>"
+                            f"\n💰 {escape(price_summary)}{variant_block}"
+                            f"\n\n{escape(product.description)}\n\n{prompt}"
+                        )
+                        rows.append([("Sevimlilardan olish" if favorite else "Sevimlilarga qo‘shish", "fav:" + product.id)])
+                        rows.append([("Orqaga", "menu"), ("Savat", "cart")])
             await state.update_data(**patch)
             await send_product_card(message, title, inline(rows), media_path, product_id=product_id, image_path=image_path)
         elif action == "fav":

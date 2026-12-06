@@ -96,6 +96,9 @@ async def run(*, dry_run=False, update=False, archive_demo=False, allow_producti
                 product = await db.get(m.Product, identity(key))
                 confirmed = entry['pricing_status'] == 'CONFIRMED'
                 sort_order = int(entry.get('sort_order', index))
+                candidates = entry.get('menu_price_candidates') or []
+                price_min = min(candidates) if not confirmed and len(candidates) >= 2 else None
+                price_max = max(candidates) if not confirmed and len(candidates) >= 2 else None
                 data = image_bytes(entry['image_filename'])
                 report['images_available' if data else 'images_missing'].append(entry['slug'])
                 if not confirmed:
@@ -103,9 +106,12 @@ async def run(*, dry_run=False, update=False, archive_demo=False, allow_producti
                 if product is not None and not update:
                     if product.sort_order == 0:
                         product.sort_order = sort_order
+                    if not product.active and product.price_min is None and price_min is not None:
+                        if await db.scalar(select(m.Variant.id).where(m.Variant.product_id == product.id)) is None:
+                            product.price_min, product.price_max = price_min, price_max
                     report['products_skipped'] += 1
                 else:
-                    values = {"name": entry['name'], "description": entry['description'], "category_id": categories[entry['category']].id, "sort_order": sort_order, "temperatures": entry.get('temperature', ['COLD']), "flavors": entry.get('flavors', ['Klassik']), "active": confirmed}
+                    values = {"name": entry['name'], "description": entry['description'], "category_id": categories[entry['category']].id, "sort_order": sort_order, "menu_visible": True, "price_min": price_min, "price_max": price_max, "temperatures": entry.get('temperature', ['COLD']), "flavors": entry.get('flavors', ['Klassik']), "active": confirmed}
                     if product is None:
                         product = m.Product(id=identity(key), **values)
                         db.add_all([product, m.SeedRecord(key=key, resource_id=product.id)])
@@ -156,6 +162,7 @@ async def run(*, dry_run=False, update=False, archive_demo=False, allow_producti
                         product = await db.get(m.Product, record.resource_id)
                         if product and product.active:
                             product.active = False
+                            product.menu_visible = False
                             product.version += 1
                             report['archived_demo'] += 1
                 # Legacy paid add-ons are development records, not owner-menu flavors.

@@ -704,4 +704,84 @@ async def test_bot_token_config_and_existing_telegram_id_5098008350_binding(clie
     assert "5098008350" not in str(me) and synthetic_token not in str(me)
 
 
+async def test_admin_price_auto_activates_sale_and_separate_menu_visibility(seed, factory, tmp_path, monkeypatch):
+    storage = tmp_path / "admin-vis-storage"
+    storage.mkdir()
+    monkeypatch.setattr(files, "settings", lambda: SimpleNamespace(storage_path=storage))
+    monkeypatch.setattr(real, "settings", lambda: SimpleNamespace(environment="test", storage_path=storage))
+    monkeypatch.setattr(bot_admin, "SessionFactory", factory)
+    from app.bot import handlers
+    monkeypatch.setattr(handlers, "SessionFactory", factory)
+
+    await real.run(factory=factory)
+    latte_id = identity("real:product:latte")
+    async with factory() as db:
+        latte = await db.get(m.Product, latte_id)
+        assert latte is not None and latte.menu_visible is True and latte.active is False
+        assert (latte.price_min, latte.price_max) == (20000, 25000)
+
+    msg, state, bot = message("/admin"), context(), AsyncMock(spec=Bot)
+    msg.chat.id = msg.from_user.id
+    msg.edit_text = AsyncMock()
+    async with factory.begin() as db:
+        token = await telegram_admin.issue(db, "admin")
+        await telegram_admin.redeem(db, token, msg.from_user.id)
+
+    async def admin_click(data):
+        query = MagicMock(spec=CallbackQuery)
+        query.message, query.from_user, query.data, query.id = msg, msg.from_user, "a:" + data, "admin-vis"
+        query.answer = AsyncMock()
+        await bot_admin.on_callback(query, state, bot)
+        return query
+
+    # Setting a confirmed price on an unpriced range product automatically prepares it for sale.
+    await admin_click(f"price:{latte_id}:M:1")
+    msg.text = "23000"
+    await bot_admin.on_message(msg, state, bot)
+    assert not (await admin_click("yes")).answer.call_args.kwargs.get("show_alert")
+
+    async with factory() as db:
+        latte_after = await db.get(m.Product, latte_id)
+        variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == latte_id))
+        assert latte_after is not None and latte_after.active is True and latte_after.menu_visible is True
+        assert (latte_after.price_min, latte_after.price_max) == (None, None)
+        assert variant is not None and variant.price == 23000
+
+    # Customer bot now lets user pick Latte variants and add to cart.
+    cust_msg, cust_state = message(telegram_id=987654), context()
+    cust_msg.answer_photo = AsyncMock()
+    cust_query = MagicMock(spec=CallbackQuery)
+    cust_query.message, cust_query.from_user, cust_query.answer = cust_msg, cust_msg.from_user, AsyncMock()
+    cust_query.data = "branch:" + seed["branch"]
+    await handlers.on_callback(cust_query, cust_state, bot)
+    cust_query.data = "product:" + latte_id
+    await handlers.on_callback(cust_query, cust_state, bot)
+    assert "23 000 so‘m" in cust_msg.answer_photo.call_args.kwargs["caption"]
+    latte_markup = cust_msg.answer_photo.call_args.kwargs["reply_markup"]
+    assert any(b.callback_data == "flavor:0" for r in latte_markup.inline_keyboard for b in r)
+
+    # Admin can toggle menu_visible independently of active saleability.
+    async with factory() as db:
+        latte_v = (await db.get(m.Product, latte_id)).version
+    assert not (await admin_click(f"menuvis:{latte_id}:{latte_v}")).answer.call_args.kwargs.get("show_alert")
+    async with factory() as db:
+        hidden_latte = await db.get(m.Product, latte_id)
+        assert hidden_latte is not None and hidden_latte.menu_visible is False and hidden_latte.active is True
+
+    cust_msg.answer.reset_mock()
+    cust_query.data = "menu"
+    await handlers.on_callback(cust_query, cust_state, bot)
+    menu_cbs = [b.callback_data for r in cust_msg.answer.call_args.kwargs["reply_markup"].inline_keyboard for b in r]
+    assert "product:" + latte_id not in menu_cbs
+
+    # Repeat seeder run is idempotent: no duplicates, custom visibility and confirmed price preserved.
+    repeat = await real.run(factory=factory)
+    assert repeat["products_created"] == 0 and repeat["products_skipped"] == 16
+    async with factory() as db:
+        same_latte = await db.get(m.Product, latte_id)
+        assert same_latte is not None and same_latte.menu_visible is False and same_latte.active is True
+        assert (await db.scalar(select(func.count()).select_from(m.SeedRecord).where(m.SeedRecord.key.like("real:product:%")))) == 16
+
+
+
 

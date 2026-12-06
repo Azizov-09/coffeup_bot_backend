@@ -18,9 +18,9 @@ from app.core.config import settings
 from app.core.errors import DomainError, require
 from app.db import models as m
 from app.db.session import SessionFactory
-from app.modules import admin, catalog, files, orders, payments, reports, telegram_admin
+from app.modules import admin, catalog, common, files, orders, payments, reports, telegram_admin
 from app.modules import schemas as s
-from app.modules.common import get
+from app.modules.common import audit, get
 
 router = Router(name="administrator")
 TZ = ZoneInfo("Asia/Tashkent")
@@ -315,9 +315,17 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                         for variant in variants:
                             if variant["size"] == data["size"]:
                                 variant["price"] = data["new_price"]
-                    body = s.ProductPatch(**{k: payload[k] for k in s.ProductIn.model_fields if k != "variants"}, variants=variants, version=data["version"])
+                    body = s.ProductPatch(
+                        **{k: payload[k] for k in s.ProductIn.model_fields if k not in {"variants", "active", "menu_visible", "price_min", "price_max"}},
+                        variants=variants,
+                        active=True,
+                        menu_visible=True,
+                        price_min=None,
+                        price_max=None,
+                        version=data["version"],
+                    )
                     await catalog.execute("products", "update", db, actor, id=product.id, body=body)
-                    result = ("✅ Narx yangilandi. Faollashtirish alohida bajariladi.", HOME)
+                    result = ("✅ Narx saqlandi va mahsulot sotuvga tayyor!", HOME)
                 elif operation == "unlink":
                     assert actor.login is not None
                     await telegram_admin.unlink(db, actor.login)
@@ -353,27 +361,41 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                 product = await get(db, m.Product, parts[1])
                 payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
                 category = await get(db, m.Category, product.category_id)
-                text = f"<b>☕ {escape(product.name)}</b>\n📋 {escape(category.name)}\n{escape(product.description)}\n{'Faol' if product.active else 'Qoralama / o‘chirilgan'}\nTa’mlar: {escape(', '.join(product.flavors))}\nHarorat: {escape(', '.join(product.temperatures))}"
+                sale_status = "Faol (sotuvda)" if product.active else "Qoralama (sotuv yopiq)"
+                menu_status = "Menyuda ko‘rinadi" if product.menu_visible else "Menyuda yashirin"
+                text = f"<b>☕ {escape(product.name)}</b>\n📋 {escape(category.name)}\n{escape(product.description)}\nSotuv: {sale_status}\nMenyu: {menu_status}\nTa’mlar: {escape(', '.join(product.flavors))}\nHarorat: {escape(', '.join(product.temperatures))}"
                 rows = []
                 for variant in payload['variants']:
                     size, price = variant['size'], variant['price']
                     rows.append([(f"{size}: {money(price)} · Tahrirlash", f"price:{product.id}:{size}:{product.version}")])
                 if not payload['variants']:
-                    text += "\nNarx tasdiqlanmagan"
-                    rows.append([("Narx belgilash", f"price:{product.id}:U:{product.version}")])
+                    if product.price_min is not None and product.price_max is not None:
+                        text += f"\nNarx diapazoni: {money(product.price_min)} – {money(product.price_max)}"
+                    else:
+                        text += "\nNarxi tez orada belgilanadi (belgilanmagan)"
+                    rows.append([("Narx belgilash", f"price:{product.id}:M:{product.version}")])
                 if product.active or payload['variants']:
                     rows.append([("O‘chirish" if product.active else "Faollashtirish", f"toggle:{product.id}:{product.version}")])
+                rows.append([("🙈 Menyudan yashirish" if product.menu_visible else "👁 Menyuda ko‘rsatish", f"menuvis:{product.id}:{product.version}")])
                 rows += [[("📷 Rasmni almashtirish", f"photo:{product.id}:{product.version}")]]+HOME
                 await send_product_preview(message, catalog.resolve_product_image(product), caption=escape(product.name), product_id=product.id, image_path=product.image_path)
                 result = (text, rows)
-            elif action in {"price", "photo", "toggle"}:
+            elif action in {"price", "photo", "toggle", "menuvis"}:
                 product = await get(db, m.Product, parts[1])
                 if action == "toggle":
                     payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
                     require(product.active or bool(payload["variants"]), "UNPRICED_PRODUCT", "Avval mahsulot narxini tasdiqlang")
                     body = s.ProductPatch(**{k: payload[k] for k in s.ProductIn.model_fields if k != "active"}, active=not product.active, version=int(parts[2]))
                     await catalog.execute("products", "update", db, actor, id=product.id, body=body)
-                    result = ("✅ Mahsulot holati yangilandi", HOME)
+                    result = ("✅ Mahsulot sotuv holati yangilandi", HOME)
+                elif action == "menuvis":
+                    common.version(product, int(parts[2]))
+                    product.menu_visible = not product.menu_visible
+                    audit(db, actor, "PRODUCT_MENU_VISIBILITY", product, menu_visible=product.menu_visible)
+                    result = (
+                        f"✅ Mahsulot endi menyuda {'ko‘rinadi' if product.menu_visible else 'yashirilgan'}",
+                        [[("☕ Mahsulotga qaytish", "product:" + product.id)]] + HOME,
+                    )
                 else:
                     await state.set_data({"owner": actor.id, "action": "price", "identity": product.id, "product_id": product.id, "size": parts[2] if action == "price" else "M", "version": int(parts[3] if action == "price" else parts[2])})
                     await state.set_state("admin_price" if action == "price" else "admin_photo")

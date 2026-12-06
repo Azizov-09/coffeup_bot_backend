@@ -118,12 +118,19 @@ async def execute(resource: str, action: str, db: AsyncSession, actor: m.User | 
         version(entity, body.version if body else kwargs["version"])
         if action == "archive":
             entity.active = False
+            if resource == "products":
+                entity.menu_visible = False
         elif action == "update":
             data = body.model_dump(exclude={"version", "variants"})
             if resource == "branches":
                 data["delivery_fee"] = 0
-            if resource == "products" and "flavors" not in body.model_fields_set:
-                data.pop("flavors", None)
+            if resource == "products":
+                for optional_field in ("flavors", "sort_order", "menu_visible", "price_min", "price_max"):
+                    if optional_field not in body.model_fields_set:
+                        data.pop(optional_field, None)
+                if body.variants and "price_min" not in body.model_fields_set and "price_max" not in body.model_fields_set:
+                    data["price_min"] = None
+                    data["price_max"] = None
             await validate_relations(db, resource, data)
             for key, value in data.items():
                 setattr(entity, key, value)

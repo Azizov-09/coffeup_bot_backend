@@ -19726,6 +19726,37 @@
             "title": "Active",
             "default": true
           },
+          "menu_visible": {
+            "type": "boolean",
+            "title": "Menu Visible",
+            "default": true
+          },
+          "price_min": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Min"
+          },
+          "price_max": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Max"
+          },
           "temperatures": {
             "items": {
               "type": "string",
@@ -19833,6 +19864,37 @@
             "type": "boolean",
             "title": "Active",
             "default": true
+          },
+          "menu_visible": {
+            "type": "boolean",
+            "title": "Menu Visible",
+            "default": true
+          },
+          "price_min": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Min"
+          },
+          "price_max": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Max"
           },
           "temperatures": {
             "items": {
@@ -19947,6 +20009,37 @@
             "type": "boolean",
             "title": "Active",
             "default": true
+          },
+          "menu_visible": {
+            "type": "boolean",
+            "title": "Menu Visible",
+            "default": true
+          },
+          "price_min": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Min"
+          },
+          "price_max": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Max"
           },
           "temperatures": {
             "items": {

@@ -190,25 +190,20 @@ async def test_bot_direct_menu_order_emojis_navigation_and_all_products(seed, fa
         ("lemon-tea", "🍋 Limon choy"),
     ]
 
-    # Add an extra unpriced draft to verify unpriced items stay excluded from the direct menu.
+    # Hide seed fixture product and add a menu_visible=False product to verify visibility control.
     async with factory.begin() as db:
-        unpriced = m.Product(category_id=seed["category"], name="Unpriced Secret", active=True, sort_order=99)
-        db.add(unpriced)
+        hidden = m.Product(category_id=seed["category"], name="Hidden Secret", active=False, menu_visible=False, sort_order=99)
+        db.add(hidden)
         packaged = list(
             (await db.scalars(select(m.Product).join(m.SeedRecord, m.SeedRecord.resource_id == m.Product.id).where(m.SeedRecord.key.like("real:product:%")))).all()
         )
         assert len(packaged) == 16
-        # Archive seed fixture product so direct menu asserts the exact 1..16 sort_order list cleanly.
         fixture_product = await db.get(m.Product, seed["product"])
         assert fixture_product is not None
         fixture_product.active = False
-        for product in packaged:
-            product.active = True
-            has_variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == product.id))
-            if has_variant is None:
-                db.add(m.Variant(product_id=product.id, size="M", price=22000))
+        fixture_product.menu_visible = False
         await db.flush()
-        unpriced_id = unpriced.id
+        hidden_id = hidden.id
 
     state, bot, msg = context(), AsyncMock(spec=Bot), message()
     await callback(msg, state, bot, "branch:" + seed["branch"])
@@ -224,28 +219,55 @@ async def test_bot_direct_menu_order_emojis_navigation_and_all_products(seed, fa
     assert [(row[0].callback_data, row[0].text) for row in product_rows] == [
         ("product:" + identity("real:product:" + slug), label) for slug, label in expected_menu
     ]
-    assert "product:" + unpriced_id not in [b.callback_data for b in all_buttons]
+    assert "product:" + hidden_id not in [b.callback_data for b in all_buttons]
+
+    confirmed_slugs = {"mojito", "iced-latte", "espresso"}
+    range_20_25 = {"milkshake", "chocolate-milkshake", "americano", "latte", "cappuccino"}
+    range_10_15 = {"medovik", "brownie", "croissant", "pie", "baklava"}
+    tbd_slugs = {"choco-fruit", "bardak-tea", "lemon-tea"}
 
     # Open all 16 packaged products cleanly with empty STORAGE_PATH.
-    for row in product_rows:
-        prod_cb = row[0].callback_data
+    for slug, _label in expected_menu:
+        prod_cb = "product:" + identity("real:product:" + slug)
         msg.answer.reset_mock()
         msg.answer_photo.reset_mock()
         await callback(msg, state, bot, prod_cb)
-        assert msg.answer_photo.called and not msg.answer.called, prod_cb
+        assert msg.answer_photo.called and not msg.answer.called, slug
         photo = msg.answer_photo.call_args.args[0]
         assert isinstance(photo, BufferedInputFile)
         with Image.open(io.BytesIO(photo.data)) as im:
             assert im.format == "JPEG"
         caption = msg.answer_photo.call_args.kwargs["caption"]
         prod_markup = msg.answer_photo.call_args.kwargs["reply_markup"]
-        assert "Fayl topilmadi" not in caption and "so‘m" in caption
+        assert "Fayl topilmadi" not in caption
         prod_cbs = [b.callback_data for r in prod_markup.inline_keyboard for b in r]
         assert "menu" in prod_cbs and "cart" in prod_cbs
+        if slug in confirmed_slugs:
+            assert "so‘m" in caption
+            assert any(c in {"pickqty:1", "flavor:0", "temp:COLD", "size:M"} for c in prod_cbs), slug
+        elif slug in range_20_25:
+            assert "20 000 – 25 000 so‘m" in caption
+            assert not any(c and c.startswith(("size:", "temp:", "flavor:", "pickqty:", "add")) for c in prod_cbs), slug
+        elif slug in range_10_15:
+            assert "10 000 – 15 000 so‘m" in caption
+            assert not any(c and c.startswith(("size:", "temp:", "flavor:", "pickqty:", "add")) for c in prod_cbs), slug
+        elif slug in tbd_slugs:
+            assert "Narxi tez orada belgilanadi" in caption
+            assert not any(c and c.startswith(("size:", "temp:", "flavor:", "pickqty:", "add")) for c in prod_cbs), slug
 
-    # Unpriced products must remain blocked even if requested directly via callback.
-    await callback(msg, state, bot, "product:" + unpriced_id)
-    assert "Narx hali tasdiqlanmagan" in msg.answer.call_args.args[0]
+    # Ordering an unpriced range item or price-TBD item must be blocked cleanly.
+    for blocked_slug in ("americano", "medovik", "choco-fruit"):
+        blocked_id = identity("real:product:" + blocked_slug)
+        await state.update_data(product_id=blocked_id)
+        msg.answer.reset_mock()
+        await callback(msg, state, bot, "add")
+        assert any(w in msg.answer.call_args.args[0] for w in ("Narx", "faol emas"))
+        async with factory() as db:
+            assert await db.scalar(select(func.count()).select_from(m.CartItem)) == 0
+
+    # Hidden (menu_visible=False, active=False) products remain unavailable even if requested directly.
+    await callback(msg, state, bot, "product:" + hidden_id)
+    assert "Mahsulot faol emas" in msg.answer.call_args.args[0]
 
     # Back button ("menu") and legacy category callbacks return directly to the product list without errors or losing branch state.
     for nav_cb in ("menu", "categories", "category:" + seed["category"], "page:legacy:0"):

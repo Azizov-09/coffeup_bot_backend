@@ -121,6 +121,9 @@ class ProductIn(Schema):
     description: str = Field(default="", max_length=4000)
     sort_order: int = 0
     active: bool = True
+    menu_visible: bool = True
+    price_min: Annotated[int, Field(strict=True, gt=0, le=1_000_000_000)] | None = None
+    price_max: Annotated[int, Field(strict=True, gt=0, le=1_000_000_000)] | None = None
     temperatures: list[Literal["HOT", "COLD"]] = Field(default=["HOT", "COLD"], min_length=1, max_length=2)
     sugar_levels: list[Annotated[int, Field(ge=0, le=5)]] = Field(default=[0, 1, 2, 3], min_length=1, max_length=6)
     flavors: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(default=["Klassik"], min_length=1, max_length=20)
@@ -130,6 +133,10 @@ class ProductIn(Schema):
     def unique_sizes(self) -> "ProductIn":
         if self.active and not self.variants:
             raise ValueError("Active products require a confirmed price")
+        if (self.price_min is None) != (self.price_max is None):
+            raise ValueError("Both price_min and price_max are required")
+        if self.price_min is not None and self.price_max is not None and self.price_min > self.price_max:
+            raise ValueError("price_min cannot exceed price_max")
         if len({v.size for v in self.variants}) != len(self.variants):
             raise ValueError("Sizes must be unique")
         return self
