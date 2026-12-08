@@ -20,7 +20,7 @@ from aiogram.types import (
 from aiogram.utils.formatting import PhoneNumber, Text
 from PIL import Image
 
-from app.core.business import display_contact_phone
+from app.core.business import display_contact_phone, sugar_label
 
 LOG = logging.getLogger(__name__)
 PRODUCT_EMOJIS: dict[str, str] = {
@@ -140,28 +140,35 @@ async def send_styled(method, *args, reply_markup: InlineKeyboardMarkup, **kwarg
 def button(label: str, data: str) -> InlineKeyboardButton:
     action, _, value = data.partition(":")
     icons = {
-        "branch": "📍", "branches": "📍", "category": "☕", "product": "☕", "page": "➡️",
+        "branch": "📍", "branches": "📍", "cbranch": "📍", "category": "☕", "product": "☕", "page": "➡️",
         "menupage": "⬅️" if "Oldingi" in label else "➡️",
         "menu": "⬅️" if "Orqaga" in label else "☕",
+        "stepback": "⬅️",
         "categories": "📋", "cart": "🛒", "edit": "✏️", "remove": "🗑️",
+        "clearcart": "✅" if value == "yes" else "🗑️",
         "checkout": "🛍️", "pay": "💳", "receipt": "🧾", "cancel": "✖️",
         "review": "⭐", "repeat": "🔄", "orderpage": "📦", "size": "🥤",
-        "flavor": "☕", "fav": "❤️", "temp": "🔥" if value == "HOT" else "🧊",
-        "sugar": "🍬", "option": "✅" if label.startswith("✓") else "➕",
+        "flavor": "🍯" if "karamel" in label.lower() else ("🌼" if "vanil" in label.lower() else "☕"),
+        "fav": "❤️", "temp": "🔥" if value == "HOT" else "🧊",
+        "sugar": "🍬", "option": "✅" if label.startswith("✓") else "➕", "optdone": "✅",
         "add": "🛒", "fulfill": "🚶" if value == "PICKUP" else "🛵",
         "saved": "📍", "confirm": "✅", "consent": "🔕" if value == "0" else "🔔",
         "qty": "➖" if value.endswith(":-1") else "➕",
         "pickqty": "➖" if value == "-1" else ("➕" if value == "1" else "📦"),
     }
     style = "primary"
-    if action in {"add", "confirm", "checkout", "pay"} or (action == "option" and label.startswith("✓")):
+    if action in {"add", "confirm", "checkout", "pay", "optdone"} or (action == "option" and label.startswith("✓")):
         style = "success"
-    if action in {"cancel", "remove"} or (action == "qty" and value.endswith(":-1")) or (action == "pickqty" and value == "-1"):
+    if (
+        action in {"cancel", "remove", "clearcart"}
+        or (action == "qty" and value.endswith(":-1"))
+        or (action == "pickqty" and value == "-1")
+    ):
         style = "danger"
     if action == "qty":
         label = "Kamaytirish" if value.endswith(":-1") else "Ko‘paytirish"
     elif action == "sugar":
-        label = "Shakarsiz" if value == "0" else f"{value} qoshiq shakar"
+        label = sugar_label(int(value)) if value.lstrip("-").isdigit() else label
     elif action == "option":
         label = label.removeprefix("✓ ")
     elif action == "product":
@@ -171,6 +178,8 @@ def button(label: str, data: str) -> InlineKeyboardButton:
     elif action == "pickqty":
         text = icons["pickqty"] if value in {"-1", "1"} else label
         return InlineKeyboardButton(text=text, callback_data=data, style=style)
+    if action not in {"option", "sugar", "qty"} and bool(label) and ord(label[0]) >= 0x2000:
+        return InlineKeyboardButton(text=label, callback_data=data, style=style)
     return InlineKeyboardButton(text=f"{icons.get(action, '🔹')} {label}", callback_data=data, style=style)
 
 
@@ -225,6 +234,18 @@ async def send_product_card(
                 exc,
             )
     await send_styled(message.answer, html_pages(text, 3900)[0], parse_mode="HTML", reply_markup=reply_markup)
+
+
+async def safe_clear_markup(message: Message) -> None:
+    """Remove stale inline buttons after finalizing an action when Telegram permits."""
+    if not inspect.iscoroutinefunction(getattr(message, "edit_reply_markup", None)):
+        return
+    try:
+        await message.edit_reply_markup(reply_markup=None)
+    except TelegramBadRequest as exc:
+        msg_err = str(exc).lower()
+        if not any(token in msg_err for token in ("message is not modified", "can't be edited", "not found")):
+            raise
 
 
 async def send_product_preview(

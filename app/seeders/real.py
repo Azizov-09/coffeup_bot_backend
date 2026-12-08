@@ -111,7 +111,8 @@ async def run(*, dry_run=False, update=False, archive_demo=False, allow_producti
                             product.price_min, product.price_max = price_min, price_max
                     report['products_skipped'] += 1
                 else:
-                    values = {"name": entry['name'], "description": entry['description'], "category_id": categories[entry['category']].id, "sort_order": sort_order, "menu_visible": True, "price_min": price_min, "price_max": price_max, "temperatures": entry.get('temperature', ['COLD']), "flavors": entry.get('flavors', ['Klassik']), "active": confirmed}
+                    default_sugar = [0, 1, 2, 3] if entry['category'] in {'hot-coffee', 'cold-coffee'} else [0]
+                    values = {"name": entry['name'], "description": entry['description'], "category_id": categories[entry['category']].id, "sort_order": sort_order, "menu_visible": True, "price_min": price_min, "price_max": price_max, "temperatures": entry.get('temperature', ['COLD']), "flavors": entry.get('flavors', ['Klassik']), "sugar_levels": entry.get('sugar_levels', default_sugar), "active": confirmed}
                     if product is None:
                         product = m.Product(id=identity(key), **values)
                         db.add_all([product, m.SeedRecord(key=key, resource_id=product.id)])

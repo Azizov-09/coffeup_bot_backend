@@ -758,7 +758,12 @@ async def test_admin_price_auto_activates_sale_and_separate_menu_visibility(seed
     await handlers.on_callback(cust_query, cust_state, bot)
     assert "23 000 so‘m" in cust_msg.answer_photo.call_args.kwargs["caption"]
     latte_markup = cust_msg.answer_photo.call_args.kwargs["reply_markup"]
-    assert any(b.callback_data == "flavor:0" for r in latte_markup.inline_keyboard for b in r)
+    assert any(b.callback_data == "temp:HOT" for r in latte_markup.inline_keyboard for b in r)
+    cust_msg.edit_text = AsyncMock()
+    cust_query.data = "temp:HOT"
+    await handlers.on_callback(cust_query, cust_state, bot)
+    flavor_markup = cust_msg.answer.call_args.kwargs["reply_markup"]
+    assert any(b.callback_data == "flavor:0" for r in flavor_markup.inline_keyboard for b in r)
 
     # Admin can toggle menu_visible independently of active saleability.
     async with factory() as db:

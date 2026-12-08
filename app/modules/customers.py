@@ -28,10 +28,12 @@ async def cart_out(db: AsyncSession, user: m.User) -> dict[str, Any]:
 
 async def validate_item(db: AsyncSession, data: s.CartItemIn) -> None:
     product = await get(db, m.Product, data.product_id)
-    require(product.active, "PRODUCT_UNAVAILABLE", "Mahsulot faol emas")
+    category = await get(db, m.Category, product.category_id)
+    require(product.active and category.active, "PRODUCT_UNAVAILABLE", "Mahsulot faol emas")
     require(data.flavor in product.flavors, "INVALID_FLAVOR", "Ta’m mavjud emas")
     variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == product.id, m.Variant.size == data.size))
-    require(variant is not None and data.temperature in product.temperatures and data.sugar in product.sugar_levels, "INVALID_COMBINATION", "Tanlov noto‘g‘ri")
+    require(variant is not None and variant.price > 0, "UNPRICED_PRODUCT", "Narx hali tasdiqlanmagan")
+    require(data.temperature in product.temperatures and data.sugar in product.sugar_levels, "INVALID_COMBINATION", "Tanlov noto‘g‘ri")
     for identity in data.option_ids:
         option = await get(db, m.ProductOption, identity)
         require(option.active and (not option.product_ids or product.id in option.product_ids), "INVALID_OPTION", "Qo‘shimcha mavjud emas")
