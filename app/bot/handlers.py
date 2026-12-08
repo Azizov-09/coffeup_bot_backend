@@ -222,7 +222,7 @@ def render_customization_step(
     if step == "flavor":
         rows = [[(flavor, f"flavor:{index}")] for index, flavor in enumerate(product.flavors)]
         rows.append([("⬅️ Orqaga", "stepback")])
-        return f"{header}\n\n🍯 Ta’mni tanlang:", rows
+        return f"{header}\n\n🍯 Ta’mini tanlang:", rows
 
     if step == "size":
         rows = [
@@ -230,7 +230,7 @@ def render_customization_step(
             for v in variants
         ]
         rows.append([("⬅️ Orqaga", "stepback")])
-        return f"{header}\n\n🥤 Hajm va narxni tanlang:", rows
+        return f"{header}\n\n🥤 Hajmini tanlang:", rows
 
     if step == "sugar":
         sugar_buttons = [(sugar_label(level), f"sugar:{level}") for level in product.sugar_levels]
@@ -260,11 +260,13 @@ def render_customization_step(
         summary_lines.append(f"🥤 Hajm: {escape(size_label(variant.size))}")
     if "sugar" in steps:
         summary_lines.append(f"🍬 Shakar: {escape(sugar_label(chosen_sugar))}")
-    if selected_options:
-        summary_lines.append(
-            "✨ Qo‘shimchalar: "
-            + escape(", ".join(f"{o.name} (+{money(o.price)})" for o in selected_options))
+    if "options" in steps:
+        addons_text = (
+            escape(", ".join(f"{o.name} (+{money(o.price)})" for o in selected_options))
+            if selected_options
+            else "Yo‘q"
         )
+        summary_lines.append(f"➕ Qo‘shimchalar: {addons_text}")
     summary_lines.append(f"🔢 Miqdor: {qty} dona")
     summary_lines.append(f"💰 Narxi: <b>{money(line_total)}</b>")
     if product.description:
@@ -434,6 +436,44 @@ async def show_cart(message: Message, telegram_id: int, name: str) -> None:
             )
             rows.append([("☕ Kofe tanlash", "menu")])
     await message.answer("\n".join(lines), parse_mode="HTML", reply_markup=inline(rows))
+
+
+async def _send_checkout_quote(
+    message: Message,
+    state: FSMContext,
+    body: s.Checkout,
+    quote: s.Quote,
+    *,
+    heading: str = "🛒 <b>BUYURTMANGIZ</b>",
+    show_cart_button: bool = False,
+) -> None:
+    """Persist frozen checkout payload and display itemized totals to confirm."""
+    item_lines = [
+        f"• {escape(item.name)} × {item.quantity} ({escape(size_label(item.size))}, {escape(temp_label(item.temperature))}) — {money(item.unit_price * item.quantity)}"
+        for item in quote.items
+    ]
+    await state.update_data(
+        expected_total=quote.total,
+        checkout_payload={**body.model_dump(mode="json"), "expected_total": quote.total},
+        checkout_key=secrets.token_urlsafe(24),
+    )
+    rows: list[list[tuple[str, str]]] = [[("✅ Buyurtmani tasdiqlash", "confirm")]]
+    if show_cart_button:
+        rows.append([("🛒 Savatni ko‘rish", "cart"), ("⬅️ Orqaga", "checkout")])
+    else:
+        rows.append([("⬅️ Orqaga", "checkout")])
+    await message.answer(
+        f"{heading}\n\n"
+        + "\n".join(item_lines)
+        + f"\n\n☕ Mahsulotlar: {money(quote.subtotal)}"
+        + f"\n📦 Buyurtma ustamasi: {money(quote.order_surcharge)}"
+        + "\n🚚 Yetkazib berish: BEPUL"
+        + f"\n🏷 Chegirma: {money(quote.discount)}"
+        + f"\n🎁 Bonus: {money(quote.bonus_spent)}"
+        + f"\n\n💰 <b>Jami: {money(quote.total)}</b>",
+        parse_mode="HTML",
+        reply_markup=inline(rows),
+    )
 
 
 async def payment_choices(message: Message, state: FSMContext) -> None:
@@ -1275,53 +1315,47 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                     await orders.finance_lock(db)
                     body = await checkout_body(db, user, data)
                     quote = await orders.price(db, user, body)
-                    item_lines = [
-                        f"• {escape(item.name)} × {item.quantity} ({escape(size_label(item.size))}, {escape(temp_label(item.temperature))}) — {money(item.unit_price * item.quantity)}"
-                        for item in quote.items
-                    ]
-                # Freeze the exact confirmed payload, not a mutable cart reference.
-                await state.update_data(
-                    expected_total=quote.total,
-                    checkout_payload={**body.model_dump(mode="json"), "expected_total": quote.total},
-                    checkout_key=secrets.token_urlsafe(24),
-                )
-                await message.answer(
-                    "🛒 <b>BUYURTMANGIZ</b>\n\n"
-                    + "\n".join(item_lines)
-                    + f"\n\n☕ Mahsulotlar: {money(quote.subtotal)}"
-                    + f"\n📦 Buyurtma ustamasi: {money(quote.order_surcharge)}"
-                    + "\n🚚 Yetkazib berish: BEPUL"
-                    + f"\n🏷 Chegirma: {money(quote.discount)}"
-                    + f"\n🎁 Bonus: {money(quote.bonus_spent)}"
-                    + f"\n\n💰 <b>Jami: {money(quote.total)}</b>",
-                    parse_mode="HTML",
-                    reply_markup=inline(
-                        [[("✅ Buyurtmani tasdiqlash", "confirm")], [("⬅️ Orqaga", "checkout")]]
-                    ),
-                )
+                await _send_checkout_quote(message, state, body, quote)
             elif action == "confirm":
                 require(bool(data.get("checkout_payload")), "QUOTE_EXPIRED", "Hisobni qayta oling")
-                async with SessionFactory.begin() as db:
-                    user = await customer(db, sender.id, sender.full_name)
-                    order = await orders.checkout(
-                        db, user, s.Checkout(**data["checkout_payload"]), data["checkout_key"]
+                try:
+                    async with SessionFactory.begin() as db:
+                        user = await customer(db, sender.id, sender.full_name)
+                        order = await orders.checkout(
+                            db, user, s.Checkout(**data["checkout_payload"]), data["checkout_key"]
+                        )
+                        number, oid = order.number, order.id
+                        payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == oid))
+                        assert payment is not None
+                        pid, transfer = payment.id, payment.method != "CASH"
+                        phone = await contact_phone(db)
+                    await state.update_data(promo_code=None, bonus_spend=0)
+                    await answer_with_contact(
+                        message,
+                        "✅ Buyurtma qabul qilindi: " + number,
+                        phone,
+                        reply_markup=inline(
+                            [[("To‘lov va chek", "receipt:" + pid)]]
+                            if transfer
+                            else [[("Buyurtmalarim", "orderpage:0")]]
+                        ),
                     )
-                    number, oid = order.number, order.id
-                    payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == oid))
-                    assert payment is not None
-                    pid, transfer = payment.id, payment.method != "CASH"
-                    phone = await contact_phone(db)
-                await state.update_data(promo_code=None, bonus_spend=0)
-                await answer_with_contact(
-                    message,
-                    "✅ Buyurtma qabul qilindi: " + number,
-                    phone,
-                    reply_markup=inline(
-                        [[("To‘lov va chek", "receipt:" + pid)]]
-                        if transfer
-                        else [[("Buyurtmalarim", "orderpage:0")]]
-                    ),
-                )
+                except DomainError as exc:
+                    if exc.code != "PRICE_CHANGED":
+                        raise
+                    async with SessionFactory.begin() as db:
+                        user = await customer(db, sender.id, sender.full_name)
+                        await orders.finance_lock(db)
+                        body = await checkout_body(db, user, data)
+                        quote = await orders.price(db, user, body)
+                    await _send_checkout_quote(
+                        message,
+                        state,
+                        body,
+                        quote,
+                        heading="⚠️ <b>Mahsulot narxi yangilandi! Yangi hisobni tasdiqlang:</b>",
+                        show_cart_button=True,
+                    )
             elif action == "receipt":
                 async with SessionFactory.begin() as db:
                     user = await customer(db, sender.id, sender.full_name)

@@ -125,8 +125,18 @@ async def run(*, dry_run=False, update=False, archive_demo=False, allow_producti
                     await db.flush()
                     await db.execute(delete(m.Variant).where(m.Variant.product_id == product.id))
                     if confirmed:
-                        # One confirmed serving uses the existing M transport key; no ml or price pairs are inferred.
-                        db.add(m.Variant(product_id=product.id, size='M', price=entry['price']))
+                        if entry.get("variants"):
+                            for variant_spec in entry["variants"]:
+                                db.add(
+                                    m.Variant(
+                                        product_id=product.id,
+                                        size=variant_spec["size"],
+                                        price=variant_spec["price"],
+                                    )
+                                )
+                        elif entry.get("price"):
+                            # Single confirmed fixed price uses the M transport key without inferring additional sizes.
+                            db.add(m.Variant(product_id=product.id, size="M", price=entry["price"]))
                     for branch in branches:
                         if not await db.get(m.ProductAvailability, (product.id, branch.id)):
                             db.add(m.ProductAvailability(product_id=product.id, branch_id=branch.id))

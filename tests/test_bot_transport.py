@@ -221,10 +221,12 @@ async def test_bot_direct_menu_order_emojis_navigation_and_all_products(seed, fa
     ]
     assert "product:" + hidden_id not in [b.callback_data for b in all_buttons]
 
-    confirmed_slugs = {"mojito", "iced-latte", "espresso"}
-    range_20_25 = {"milkshake", "chocolate-milkshake", "americano", "latte", "cappuccino"}
-    range_10_15 = {"medovik", "brownie", "croissant", "pie", "baklava"}
-    tbd_slugs = {"choco-fruit", "bardak-tea", "lemon-tea"}
+    confirmed_slugs = {
+        "milkshake", "chocolate-milkshake", "mojito", "americano", "latte",
+        "cappuccino", "iced-latte", "espresso", "medovik", "brownie",
+        "croissant", "pie", "baklava", "choco-fruit", "lemon-tea",
+    }
+    tbd_slugs = {"bardak-tea"}
 
     # Open all 16 packaged products cleanly with empty STORAGE_PATH.
     for slug, _label in expected_menu:
@@ -244,29 +246,20 @@ async def test_bot_direct_menu_order_emojis_navigation_and_all_products(seed, fa
         if slug in confirmed_slugs:
             assert "so‘m" in caption
             assert "stepback" in prod_cbs
-            assert any(c in {"pickqty:1", "flavor:0", "temp:HOT", "temp:COLD", "size:M"} for c in prod_cbs), slug
-        elif slug in range_20_25:
-            assert "menu" in prod_cbs and "cart" in prod_cbs
-            assert "20 000 – 25 000 so‘m" in caption
-            assert not any(c and c.startswith(("size:", "temp:", "flavor:", "pickqty:", "add")) for c in prod_cbs), slug
-        elif slug in range_10_15:
-            assert "menu" in prod_cbs and "cart" in prod_cbs
-            assert "10 000 – 15 000 so‘m" in caption
-            assert not any(c and c.startswith(("size:", "temp:", "flavor:", "pickqty:", "add")) for c in prod_cbs), slug
+            assert any(c in {"pickqty:1", "flavor:0", "temp:HOT", "temp:COLD", "size:S", "size:L", "size:M"} for c in prod_cbs), slug
         elif slug in tbd_slugs:
             assert "menu" in prod_cbs and "cart" in prod_cbs
             assert "Narxi tez orada belgilanadi" in caption
             assert not any(c and c.startswith(("size:", "temp:", "flavor:", "pickqty:", "add")) for c in prod_cbs), slug
 
-    # Ordering an unpriced range item or price-TBD item must be blocked cleanly.
-    for blocked_slug in ("americano", "medovik", "choco-fruit"):
-        blocked_id = identity("real:product:" + blocked_slug)
-        await state.update_data(product_id=blocked_id)
-        msg.answer.reset_mock()
-        await callback(msg, state, bot, "add")
-        assert any(w in msg.answer.call_args.args[0] for w in ("Narx", "faol emas"))
-        async with factory() as db:
-            assert await db.scalar(select(func.count()).select_from(m.CartItem)) == 0
+    # Ordering unpriced Bardak tea must be blocked cleanly.
+    blocked_id = identity("real:product:bardak-tea")
+    await state.update_data(product_id=blocked_id)
+    msg.answer.reset_mock()
+    await callback(msg, state, bot, "add")
+    assert any(w in msg.answer.call_args.args[0] for w in ("Narx", "faol emas"))
+    async with factory() as db:
+        assert await db.scalar(select(func.count()).select_from(m.CartItem)) == 0
 
     # Hidden (menu_visible=False, active=False) products remain unavailable even if requested directly.
     await callback(msg, state, bot, "product:" + hidden_id)
@@ -302,11 +295,6 @@ async def test_bot_product_variants_no_variant_skip_quantity_and_order_totals(se
     async with factory.begin() as db:
         user = await handlers.customer(db, 789123, "Variant order user")
         user.phone = "+998901234567"
-        for pid, price in ((americano_id, 20000), (latte_id, 25000), (cappuccino_id, 25000), (medovik_id, 15000)):
-            prod = await db.get(m.Product, pid)
-            assert prod is not None
-            prod.active = True
-            db.add(m.Variant(product_id=pid, size="M", price=price))
 
     state, bot, msg = context(), AsyncMock(spec=Bot), message()
     await callback(msg, state, bot, "branch:" + seed["branch"])
@@ -316,7 +304,7 @@ async def test_bot_product_variants_no_variant_skip_quantity_and_order_totals(se
             return msg.answer.call_args.kwargs["reply_markup"], msg.answer.call_args.args[0]
         return msg.answer_photo.call_args.kwargs["reply_markup"], msg.answer_photo.call_args.kwargs["caption"]
 
-    # 1) Amerikano: Issiq / Sovuq -> Shakar -> Xulosa / Miqdor -> Savat.
+    # 1) Amerikano: Issiq / Sovuq -> Hajm (S/L) -> Shakar -> Xulosa / Miqdor -> Savat.
     msg.answer.reset_mock()
     msg.answer_photo.reset_mock()
     await callback(msg, state, bot, "product:" + americano_id)
@@ -326,36 +314,41 @@ async def test_bot_product_variants_no_variant_skip_quantity_and_order_totals(se
     assert temp_btns == [("🔥 Issiq", "temp:HOT"), ("🧊 Sovuq", "temp:COLD")]
     await callback(msg, state, bot, "temp:COLD")
     mk, txt = last_markup_and_text()
+    assert "Hajmini tanlang" in txt
+    await callback(msg, state, bot, "size:S")
+    mk, txt = last_markup_and_text()
     assert "Shakar miqdorini tanlang" in txt
     await callback(msg, state, bot, "sugar:0")
     mk, txt = last_markup_and_text()
-    assert "Miqdor: 1 dona" in txt and "Sovuq" in txt
+    assert "Miqdor: 1 dona" in txt and "Sovuq" in txt and "20 000 so‘m" in txt
     await callback(msg, state, bot, "pickqty:1")
     await callback(msg, state, bot, "pickqty:1")
     assert "3 dona" in msg.answer.call_args.args[0]
     await callback(msg, state, bot, "add")
     assert "Mahsulot savatga qo'shildi" in msg.answer.call_args.args[0]
 
-    # 2) Latte, Kapuchino, Ays latte: Harorat -> Ta'm (Klassik, Karamel, Vanil) -> Shakar -> Xulosa.
-    for coffee_id, expected_temp in ((latte_id, "temp:HOT"), (cappuccino_id, "temp:HOT"), (iced_latte_id, "temp:COLD")):
+    # 2) Latte, Kapuchino, Ays latte: Harorat (Issiq/Sovuq) -> Ta'm -> Hajm (S/L) -> Shakar -> Xulosa.
+    for coffee_id, chosen_temp, expected_s_price in ((latte_id, "temp:HOT", "20 000 so‘m"), (cappuccino_id, "temp:COLD", "20 000 so‘m"), (iced_latte_id, "temp:COLD", "25 000 so‘m")):
         msg.answer.reset_mock()
         msg.answer_photo.reset_mock()
         await callback(msg, state, bot, "product:" + coffee_id)
         mk, txt = last_markup_and_text()
-        assert "Kofeni qanday haroratda xohlaysiz" in txt and "Retsept bo‘yicha" in txt
+        assert "Kofeni qanday haroratda xohlaysiz" in txt
         temp_cbs = [b.callback_data for r in mk.inline_keyboard for b in r if b.callback_data and b.callback_data.startswith("temp:")]
-        assert temp_cbs == [expected_temp]
-        await callback(msg, state, bot, expected_temp)
+        assert temp_cbs == ["temp:HOT", "temp:COLD"]
+        await callback(msg, state, bot, chosen_temp)
         mk, _ = last_markup_and_text()
         flavor_btns = [b.text for r in mk.inline_keyboard for b in r if b.callback_data and b.callback_data.startswith("flavor:")]
         assert flavor_btns == ["☕ Klassik", "🍯 Karamel", "🌼 Vanil"]
         await callback(msg, state, bot, "flavor:1")
+        assert "Hajmini tanlang" in msg.answer.call_args.args[0]
+        await callback(msg, state, bot, "size:S")
         assert "Shakar miqdorini tanlang" in msg.answer.call_args.args[0]
         await callback(msg, state, bot, "sugar:2")
         summary_txt = msg.answer.call_args.args[0]
-        assert "Karamel" in summary_txt and "O‘rtacha" in summary_txt and "1 dona" in summary_txt
+        assert "Karamel" in summary_txt and "O‘rtacha" in summary_txt and "1 dona" in summary_txt and expected_s_price in summary_txt
 
-    # 3) Espresso: Harorat (Issiq) -> Klassik, Amerikana.
+    # 3) Espresso: Harorat -> Klassik, Amerikana -> Hajm (S/L).
     msg.answer.reset_mock()
     msg.answer_photo.reset_mock()
     await callback(msg, state, bot, "product:" + espresso_id)
@@ -364,7 +357,7 @@ async def test_bot_product_variants_no_variant_skip_quantity_and_order_totals(se
     espresso_btns = [b.text for r in mk.inline_keyboard for b in r if b.callback_data and b.callback_data.startswith("flavor:")]
     assert espresso_btns == ["☕ Klassik", "☕ Amerikana"]
 
-    # 4) Single-config non-coffee items (Moxito by default, Medovik) skip customization steps and open directly at summary.
+    # 4) Single-config non-coffee items (Moxito, Medovik) skip customization steps and open directly at summary.
     for no_var_id in (mojito_id, medovik_id):
         msg.answer.reset_mock()
         msg.answer_photo.reset_mock()
@@ -375,7 +368,8 @@ async def test_bot_product_variants_no_variant_skip_quantity_and_order_totals(se
         assert not any(c and c.startswith(("size:", "temp:", "flavor:", "sugar:")) for c in cbs)
         assert "pickqty:1" in cbs and "add" in cbs and "stepback" in cbs
 
-    # Add 2 × Medovik to existing cart (which already has 3 × Amerikano @ 20 000 = 60 000) -> subtotal 90 000 + once-per-order 10 000 = 100 000; free delivery.
+    # Add 3 × Medovik @ 10 000 = 30 000 to existing cart (which has 3 × Amerikano S @ 20 000 = 60 000) -> subtotal 90 000 + once-per-order 10 000 = 100 000; free delivery.
+    await callback(msg, state, bot, "pickqty:1")
     await callback(msg, state, bot, "pickqty:1")
     await callback(msg, state, bot, "add")
 
@@ -444,7 +438,7 @@ async def test_bot_product_detail_fallback_logs_and_orders_on_missing_or_rejecte
     assert any("Product media unavailable" in rec.message and espresso_id in rec.message and "storage_file_missing_or_invalid" in rec.message for rec in caplog.records)
 
     # Ordering must proceed end-to-end despite missing media.
-    for step in ("temp:HOT", "flavor:0", "sugar:0", "add", "checkout", "fulfill:PICKUP", "pay:CASH", "confirm"):
+    for step in ("temp:HOT", "flavor:0", "size:S", "sugar:0", "add", "checkout", "fulfill:PICKUP", "pay:CASH", "confirm"):
         await callback(msg, state, bot, step)
     assert "Buyurtma qabul qilindi" in msg.answer.call_args.args[0]
 
@@ -462,6 +456,7 @@ async def test_bot_product_detail_fallback_logs_and_orders_on_missing_or_rejecte
     assert any("Telegram product photo failed; falling back to text" in rec.message and iced_latte_id in rec.message for rec in caplog.records)
     await callback(msg, state, bot, "temp:COLD")
     await callback(msg, state, bot, "flavor:2")
+    await callback(msg, state, bot, "size:L")
     assert "Shakar miqdorini tanlang" in msg.answer.call_args.args[0]
     await callback(msg, state, bot, "sugar:0")
     assert "Vanil" in msg.answer.call_args.args[0] and "1 dona" in msg.answer.call_args.args[0]
@@ -476,7 +471,7 @@ async def test_bot_product_detail_fallback_logs_and_orders_on_missing_or_rejecte
         order = await orders.checkout(
             db,
             customer_user,
-            s.Checkout(branch_id=seed["branch"], fulfillment="PICKUP", payment_method="QR_TRANSFER", expected_total=30000, items=[s.CartItemIn(product_id=espresso_id, size="M")]),
+            s.Checkout(branch_id=seed["branch"], fulfillment="PICKUP", payment_method="QR_TRANSFER", expected_total=30000, items=[s.CartItemIn(product_id=espresso_id, size="S")]),
             "bot-missing-qr-fallback",
         )
         payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == order.id))

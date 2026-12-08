@@ -15,7 +15,14 @@ from fastapi import UploadFile
 from sqlalchemy import func, select
 
 from app.bot.ui import html_pages, money, send_product_preview, send_styled
-from app.core.business import SIZE_ORDER, ordered_temperatures, size_label, sugar_label, temp_label
+from app.core.business import (
+    SIZE_ORDER,
+    is_coffee_product,
+    ordered_temperatures,
+    size_label,
+    sugar_label,
+    temp_label,
+)
 from app.core.config import settings
 from app.core.errors import DomainError, require
 from app.db import models as m
@@ -28,6 +35,7 @@ router = Router(name="administrator")
 TZ = ZoneInfo("Asia/Tashkent")
 STATUSES = {"NEW": "🔔 Yangi", "ACCEPTED": "✅ Qabul qilindi", "PREPARING": "👨‍🍳 Tayyorlanmoqda", "READY": "🟢 Tayyor", "DELIVERING": "🚚 Yetkazilmoqda", "COMPLETED": "✅ Yakunlandi", "CANCELLED": "❌ Bekor qilindi"}
 HOME = [[("🏠 Bosh menyu", "home")]]
+PRESET_FLAVORS = ("Klassik", "Karamel", "Vanil", "Amerikana")
 
 
 def keyboard(rows):
@@ -36,11 +44,11 @@ def keyboard(rows):
         cells = []
         for label, value in row:
             style = None
-            if value.startswith(("cancel", "reject", "unlink", "dv:")) or (value.startswith("toggle:") and label == "O‘chirish"):
+            if value.startswith(("cancel", "reject", "unlink", "dv:")) or (value.startswith("toggle:") and label.startswith(("❌", "O‘chirish"))):
                 style = "danger"
-            elif value.startswith(("accept", "complete", "approve", "confirm-cash", "yes", "stats:")) or (value.startswith("pref:") and label.startswith("🟢")) or (value.startswith("toggle:") and label == "Faollashtirish"):
+            elif value.startswith(("accept", "complete", "approve", "confirm-cash", "yes", "stats:")) or (value.startswith("pref:") and label.startswith("🟢")) or (value.startswith("toggle:") and label.startswith(("✅", "Faollashtirish"))):
                 style = "success"
-            elif value.startswith(("https://", "list:NEW:", "payments:", "receipt:", "payment:", "location:", "tt:")):
+            elif value.startswith(("https://", "list:NEW:", "payments:", "receipt:", "payment:", "location:", "tt:", "tf:", "flavors:", "ef:")):
                 style = "primary"
             data = {"text": label, "url" if value.startswith("https://") else "callback_data": value if value.startswith("https://") else "a:"+value}
             if style and "style" in InlineKeyboardButton.model_fields:
@@ -231,6 +239,20 @@ async def on_message(message: Message, state: FSMContext, bot):
                 await state.update_data(new_price=int(text))
                 await state.set_state("admin_confirm")
                 result = (f"Narxni {money(int(text))} qilishni tasdiqlang", [[("✅ Tasdiqlash", "yes")]]+HOME)
+            elif current == "admin_flavors":
+                raw_flavors = [part.strip() for part in text.split(",") if part.strip()]
+                unique_flavors = list(dict.fromkeys(raw_flavors))
+                require(1 <= len(unique_flavors) <= 20 and all(len(item) <= 80 for item in unique_flavors), "INVALID_FLAVORS", "1–20 ta ta’m nomini vergul bilan yozing")
+                product = await get(db, m.Product, data["product_id"])
+                payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
+                body = s.ProductPatch(
+                    **{k: payload[k] for k in s.ProductIn.model_fields if k != "flavors"},
+                    flavors=unique_flavors,
+                    version=data["version"],
+                )
+                await catalog.execute("products", "update", db, actor, id=product.id, body=body)
+                await state.clear()
+                result = ("✅ Mahsulot ta’mlari yangilandi", [[("☕ Mahsulotga qaytish", "product:" + product.id)]] + HOME)
             elif current == "admin_search":
                 await state.set_state(None)
                 await state.update_data(customer_search=text[:120])
@@ -271,6 +293,81 @@ async def customer_list(db, actor, page, search=""):
         rows.append([("➡️ Keyingi", f"{prefix}:{page+1}")])
     rows += [[("🔎 Qidirish", "search")]]+HOME
     return "<b>👥 Mijozlar</b>"+("\nMijoz topilmadi" if not entities else ""), rows
+
+
+def _flavor_choices(product: m.Product) -> list[str]:
+    return list(dict.fromkeys([*PRESET_FLAVORS, *product.flavors]))
+
+
+def _flavors_card(product: m.Product) -> tuple[str, list]:
+    choices = _flavor_choices(product)
+    text = f"<b>🍯 {escape(product.name)} · Ta’mlarni boshqarish</b>\nJoriy ta’mlar: {escape(' / '.join(product.flavors))}"
+    rows = [
+        [(f"{'🟢' if fl in product.flavors else '⚪'} {fl}", f"tf:{product.id}:{idx}:{product.version}")]
+        for idx, fl in enumerate(choices)
+    ]
+    rows.append([("✏️ Yangi ta’mlar yozish", f"ef:{product.id}:{product.version}")])
+    rows.append([("⬅️ Mahsulotga qaytish", "product:" + product.id)])
+    return text, rows + HOME
+
+
+async def _build_product_card(db, product: m.Product) -> tuple[str, list]:
+    payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
+    category = await get(db, m.Category, product.category_id)
+    sale_status = "Faol (sotuvda)" if product.active else "Qoralama (sotuv yopiq)"
+    menu_status = "Menyuda ko‘rinadi" if product.menu_visible else "Menyuda yashirin"
+    temps_text = " / ".join(temp_label(t) for t in ordered_temperatures(product.temperatures))
+    sorted_variants = sorted(payload["variants"], key=lambda v: (SIZE_ORDER.get(v["size"], 99), v["price"], v["size"]))
+    coffee = is_coffee_product(product, category)
+    single_fixed_m = len(sorted_variants) == 1 and sorted_variants[0]["size"] == "M" and not coffee
+    price_lines = [
+        f"💵 Narx: {money(v['price'])}" if single_fixed_m else f"🥤 {size_label(v['size'])}: {money(v['price'])}"
+        for v in sorted_variants
+    ]
+    text = (
+        f"<b>☕ {escape(product.name)}</b>\n"
+        f"📋 {escape(category.name)}\n"
+        f"{escape(product.description)}\n"
+        + ("\n".join(price_lines) + "\n" if price_lines else "")
+        + f"Sotuv: {sale_status}\n"
+        + f"Menyu: {menu_status}\n"
+        + f"🌡 Harorat: {escape(temps_text)}\n"
+        + f"🍯 Ta’mlar: {escape(' / '.join(product.flavors))}"
+    )
+    rows: list = []
+    for variant in sorted_variants:
+        size, price = variant["size"], variant["price"]
+        edit_label = (
+            f"✏️ Narxni o‘zgartirish ({money(price)})"
+            if single_fixed_m
+            else f"✏️ {size_label(size)} narxini o‘zgartirish ({money(price)})"
+        )
+        row = [(edit_label, f"price:{product.id}:{size}:{product.version}")]
+        if len(sorted_variants) > 1:
+            row.append(("🗑 O‘chirish", f"dv:{product.id}:{size}:{product.version}"))
+        rows.append(row)
+    existing_sizes = {v["size"] for v in sorted_variants}
+    if not sorted_variants:
+        if product.price_min is not None and product.price_max is not None:
+            text += f"\nNarx diapazoni: {money(product.price_min)} – {money(product.price_max)}"
+        else:
+            text += "\nNarxi tez orada belgilanadi (belgilanmagan)"
+        for sz, lbl in (("S", "Kichik (S)"), ("L", "Katta (L)"), ("M", "Asosiy narx (M)")):
+            rows.append([(f"➕ {lbl} narx belgilash", f"price:{product.id}:{sz}:{product.version}")])
+    else:
+        for sz in ("S", "L"):
+            if sz not in existing_sizes and (coffee or "M" not in existing_sizes):
+                rows.append([(f"➕ {size_label(sz)} ({sz}) narx belgilash", f"price:{product.id}:{sz}:{product.version}")])
+    rows.append([
+        (f"{'🟢' if t in product.temperatures else '⚪'} {'🔥' if t == 'HOT' else '🧊'} {temp_label(t)}", f"tt:{product.id}:{t}:{product.version}")
+        for t in ("HOT", "COLD")
+    ])
+    rows.append([("🍯 Ta’mlarni boshqarish", "flavors:" + product.id)])
+    if product.active or sorted_variants:
+        rows.append([("❌ Faolsizlantirish" if product.active else "✅ Faollashtirish", f"toggle:{product.id}:{product.version}")])
+    rows.append([("🙈 Menyudan yashirish" if product.menu_visible else "👁 Menyuda ko‘rsatish", f"menuvis:{product.id}:{product.version}")])
+    rows += [[("🖼 Rasmni o‘zgartirish", f"photo:{product.id}:{product.version}")]] + HOME
+    return text, rows
 
 
 @router.callback_query(F.data.startswith("a:"))
@@ -399,55 +496,24 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                 result = ("<b>☕ "+escape(category.name if category else "Mahsulotlar")+"</b>"+("\nMahsulot yo‘q" if not entities else ""), rows+HOME)
             elif action == "product":
                 product = await get(db, m.Product, parts[1])
-                payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
-                category = await get(db, m.Category, product.category_id)
-                sale_status = "Faol (sotuvda)" if product.active else "Qoralama (sotuv yopiq)"
-                menu_status = "Menyuda ko‘rinadi" if product.menu_visible else "Menyuda yashirin"
-                temps_text = ", ".join(temp_label(t) for t in ordered_temperatures(product.temperatures))
-                text = f"<b>☕ {escape(product.name)}</b>\n📋 {escape(category.name)}\n{escape(product.description)}\nSotuv: {sale_status}\nMenyu: {menu_status}\nTa’mlar: {escape(', '.join(product.flavors))}\nHarorat: {escape(temps_text)}"
-                sorted_variants = sorted(payload["variants"], key=lambda v: (SIZE_ORDER.get(v["size"], 99), v["price"], v["size"]))
-                rows = []
-                for variant in sorted_variants:
-                    size, price = variant["size"], variant["price"]
-                    row = [(f"{size_label(size)} ({size}): {money(price)} · Tahrirlash", f"price:{product.id}:{size}:{product.version}")]
-                    if len(sorted_variants) > 1:
-                        row.append(("🗑 O‘chirish", f"dv:{product.id}:{size}:{product.version}"))
-                    rows.append(row)
-                existing_sizes = {v["size"] for v in sorted_variants}
-                missing_sizes = [sz for sz in ("S", "M", "L") if sz not in existing_sizes]
-                if not sorted_variants:
-                    if product.price_min is not None and product.price_max is not None:
-                        text += f"\nNarx diapazoni: {money(product.price_min)} – {money(product.price_max)}"
-                    else:
-                        text += "\nNarxi tez orada belgilanadi (belgilanmagan)"
-                for sz in missing_sizes:
-                    rows.append([(f"➕ {size_label(sz)} ({sz}) narx belgilash", f"price:{product.id}:{sz}:{product.version}")])
-                rows.append([
-                    (f"{'🟢' if t in product.temperatures else '⚪'} {temp_label(t)}", f"tt:{product.id}:{t}:{product.version}")
-                    for t in ("HOT", "COLD")
-                ])
-                if product.active or sorted_variants:
-                    rows.append([("O‘chirish" if product.active else "Faollashtirish", f"toggle:{product.id}:{product.version}")])
-                rows.append([("🙈 Menyudan yashirish" if product.menu_visible else "👁 Menyuda ko‘rsatish", f"menuvis:{product.id}:{product.version}")])
-                rows += [[("📷 Rasmni almashtirish", f"photo:{product.id}:{product.version}")]]+HOME
                 await send_product_preview(message, catalog.resolve_product_image(product), caption=escape(product.name), product_id=product.id, image_path=product.image_path)
-                result = (text, rows)
-            elif action in {"price", "photo", "toggle", "menuvis", "dv", "tt"}:
+                result = await _build_product_card(db, product)
+            elif action == "flavors":
+                product = await get(db, m.Product, parts[1])
+                result = _flavors_card(product)
+            elif action in {"price", "photo", "toggle", "menuvis", "dv", "tt", "tf", "ef"}:
                 product = await get(db, m.Product, parts[1])
                 if action == "toggle":
                     payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
                     require(product.active or bool(payload["variants"]), "UNPRICED_PRODUCT", "Avval mahsulot narxini tasdiqlang")
                     body = s.ProductPatch(**{k: payload[k] for k in s.ProductIn.model_fields if k != "active"}, active=not product.active, version=int(parts[2]))
                     await catalog.execute("products", "update", db, actor, id=product.id, body=body)
-                    result = ("✅ Mahsulot sotuv holati yangilandi", HOME)
+                    result = await _build_product_card(db, product)
                 elif action == "menuvis":
                     common.version(product, int(parts[2]))
                     product.menu_visible = not product.menu_visible
                     audit(db, actor, "PRODUCT_MENU_VISIBILITY", product, menu_visible=product.menu_visible)
-                    result = (
-                        f"✅ Mahsulot endi menyuda {'ko‘rinadi' if product.menu_visible else 'yashirilgan'}",
-                        [[("☕ Mahsulotga qaytish", "product:" + product.id)]] + HOME,
-                    )
+                    result = await _build_product_card(db, product)
                 elif action == "dv":
                     payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
                     variants = [v for v in payload["variants"] if v["size"] != parts[2]]
@@ -458,7 +524,7 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                         version=int(parts[3]),
                     )
                     await catalog.execute("products", "update", db, actor, id=product.id, body=body)
-                    result = (f"✅ {size_label(parts[2])} ({parts[2]}) o‘lchami o‘chirildi", [[("☕ Mahsulotga qaytish", "product:" + product.id)]] + HOME)
+                    result = await _build_product_card(db, product)
                 elif action == "tt":
                     payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
                     temp = parts[2]
@@ -475,7 +541,30 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                         version=int(parts[3]),
                     )
                     await catalog.execute("products", "update", db, actor, id=product.id, body=body)
-                    result = ("✅ Mahsulot harorati yangilandi", [[("☕ Mahsulotga qaytish", "product:" + product.id)]] + HOME)
+                    result = await _build_product_card(db, product)
+                elif action == "tf":
+                    payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
+                    choices = _flavor_choices(product)
+                    idx = int(parts[2])
+                    require(0 <= idx < len(choices), "INVALID_FLAVOR", "Ta’m mavjud emas")
+                    chosen = choices[idx]
+                    flavors = list(payload["flavors"])
+                    if chosen in flavors:
+                        flavors = [f for f in flavors if f != chosen]
+                    else:
+                        flavors.append(chosen)
+                    require(len(flavors) >= 1, "FLAVOR_REQUIRED", "Kamida bitta ta’m qolishi kerak")
+                    body = s.ProductPatch(
+                        **{k: payload[k] for k in s.ProductIn.model_fields if k != "flavors"},
+                        flavors=flavors,
+                        version=int(parts[3]),
+                    )
+                    await catalog.execute("products", "update", db, actor, id=product.id, body=body)
+                    result = _flavors_card(product)
+                elif action == "ef":
+                    await state.set_data({"owner": actor.id, "product_id": product.id, "version": int(parts[2])})
+                    await state.set_state("admin_flavors")
+                    result = ("Ta’mlarni vergul bilan yozing (masalan: Klassik, Karamel, Vanil)", [[("⬅️ Orqaga", "flavors:" + product.id)]] + HOME)
                 else:
                     target_size = parts[2] if action == "price" else "M"
                     await state.set_data({"owner": actor.id, "action": "price" if action == "price" else "photo", "identity": product.id, "product_id": product.id, "size": target_size, "version": int(parts[3] if action == "price" else parts[2])})

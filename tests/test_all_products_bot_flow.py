@@ -98,7 +98,8 @@ async def test_all_16_real_products_baseline_draft_and_confirmed_guards(
     state, bot, msg = _context(), AsyncMock(spec=Bot), _message()
     await _callback(msg, state, bot, "branch:" + seed["branch"])
 
-    confirmed_slugs = {"espresso", "iced-latte", "mojito"}
+    confirmed_slugs = {entry["slug"] for entry in REAL_ENTRIES if entry["slug"] != "bardak-tea"}
+    assert len(confirmed_slugs) == 15
     for entry in REAL_ENTRIES:
         slug = entry["slug"]
         product_id = identity("real:product:" + slug)
@@ -114,7 +115,7 @@ async def test_all_16_real_products_baseline_draft_and_confirmed_guards(
             assert not any(c.startswith("menu") for c in cbs)
             assert "stepback" in cbs
         else:
-            assert any(marker in text for marker in ("–", "Narxi tez orada belgilanadi"))
+            assert "Narxi tez orada belgilanadi" in text
             assert not any(
                 c.startswith(("temp:", "flavor:", "size:", "sugar:", "option:", "pickqty:", "add"))
                 for c in cbs
@@ -124,15 +125,121 @@ async def test_all_16_real_products_baseline_draft_and_confirmed_guards(
             await _callback(msg, state, bot, "add")
             assert any(w in msg.answer.call_args.args[0] for w in ("Narx", "faol emas"))
 
-    # Service layer also rejects unpriced draft items cleanly.
+    # Service layer also rejects unpriced Bardak choy cleanly.
     async with factory.begin() as db:
         cust = await handlers.customer(db, 789456, "Draft Guard")
         with pytest.raises(DomainError):
             await customers.validate_item(
-                db, s.CartItemIn(product_id=identity("real:product:cappuccino"), size="M")
+                db, s.CartItemIn(product_id=identity("real:product:bardak-tea"), size="M")
             )
         cart = await customers.cart_out(db, cust)
         assert cart["items"] == []
+
+
+async def test_mandatory_business_catalog_pricing_and_hot_cold_equality(
+    seed, factory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from app.modules import orders
+
+    storage = tmp_path / "pricing-storage"
+    storage.mkdir()
+    monkeypatch.setattr(files, "settings", lambda: SimpleNamespace(storage_path=storage))
+    monkeypatch.setattr(catalog, "settings", lambda: SimpleNamespace(storage_path=storage))
+    monkeypatch.setattr(
+        real, "settings", lambda: SimpleNamespace(environment="test", storage_path=storage)
+    )
+
+    report = await real.run(factory=factory)
+    assert (report["active_products"], report["draft_products"]) == (15, 1)
+    assert report["price_confirmation_required"] == ["bardak-tea"]
+
+    expected_sizes: dict[str, dict[str, int]] = {
+        "milkshake": {"S": 20000, "L": 25000},
+        "chocolate-milkshake": {"S": 20000, "L": 25000},
+        "mojito": {"M": 25000},
+        "americano": {"S": 20000, "L": 25000},
+        "latte": {"S": 20000, "L": 25000},
+        "cappuccino": {"S": 20000, "L": 25000},
+        "iced-latte": {"S": 25000, "L": 25000},
+        "espresso": {"S": 20000, "L": 20000},
+        "medovik": {"M": 10000},
+        "brownie": {"M": 10000},
+        "croissant": {"M": 10000},
+        "pie": {"M": 10000},
+        "baklava": {"M": 10000},
+        "choco-fruit": {"M": 30000},
+        "lemon-tea": {"M": 15000},
+    }
+
+    async with factory.begin() as db:
+        user = await handlers.customer(db, 789456, "Pricing Audit")
+        for slug, size_map in expected_sizes.items():
+            pid = identity("real:product:" + slug)
+            prod = await db.get(m.Product, pid)
+            assert prod is not None and prod.active is True
+            rows = (await db.scalars(select(m.Variant).where(m.Variant.product_id == pid))).all()
+            assert {v.size: v.price for v in rows} == size_map, slug
+
+        # HOT and COLD prices are strictly identical across all 5 coffee products.
+        for coffee_slug in ("americano", "latte", "cappuccino", "iced-latte", "espresso"):
+            pid = identity("real:product:" + coffee_slug)
+            prod = await db.get(m.Product, pid)
+            assert prod is not None and set(prod.temperatures) == {"HOT", "COLD"}
+            for size, expected_price in expected_sizes[coffee_slug].items():
+                hot_quote = await orders.price(
+                    db,
+                    user,
+                    s.Checkout(
+                        branch_id=seed["branch"],
+                        fulfillment="PICKUP",
+                        payment_method="CASH",
+                        items=[s.CartItemIn(product_id=pid, size=size, temperature="HOT", flavor=prod.flavors[0])],
+                    ),
+                )
+                cold_quote = await orders.price(
+                    db,
+                    user,
+                    s.Checkout(
+                        branch_id=seed["branch"],
+                        fulfillment="PICKUP",
+                        payment_method="CASH",
+                        items=[s.CartItemIn(product_id=pid, size=size, temperature="COLD", flavor=prod.flavors[0])],
+                    ),
+                )
+                assert hot_quote.subtotal == expected_price
+                assert cold_quote.subtotal == expected_price
+                assert hot_quote.total == cold_quote.total == expected_price + 10000
+
+        # Section 09 canonical multi-item order example: Small HOT Americano (20k) + Large COLD Cappuccino (25k) + Medovik (10k) = 55k + 10k = 65k.
+        example_quote = await orders.price(
+            db,
+            user,
+            s.Checkout(
+                branch_id=seed["branch"],
+                fulfillment="DELIVERY",
+                payment_method="CASH",
+                address=s.AddressIn(address="Toshkent, Amir Temur 10"),
+                items=[
+                    s.CartItemIn(product_id=identity("real:product:americano"), size="S", temperature="HOT"),
+                    s.CartItemIn(product_id=identity("real:product:cappuccino"), size="L", temperature="COLD"),
+                    s.CartItemIn(product_id=identity("real:product:medovik"), size="M", temperature="COLD"),
+                ],
+            ),
+        )
+        assert (
+            example_quote.subtotal,
+            example_quote.order_surcharge,
+            example_quote.delivery_fee,
+            example_quote.total,
+        ) == (55000, 10000, 0, 65000)
+
+        # Unpriced Bardak choy stays inactive and rejected cleanly.
+        bardak_id = identity("real:product:bardak-tea")
+        bardak = await db.get(m.Product, bardak_id)
+        assert bardak is not None and bardak.active is False
+        assert (await db.scalars(select(m.Variant).where(m.Variant.product_id == bardak_id))).all() == []
+        with pytest.raises(DomainError):
+            await customers.validate_item(db, s.CartItemIn(product_id=bardak_id, size="M"))
 
 
 @pytest.mark.parametrize("slug", [*ALL_REAL_SLUGS, "custom-raff"])
@@ -247,7 +354,7 @@ async def test_every_product_full_dynamic_order_flow_and_persistence(
 
     if expect_flavor:
         cbs, txt = _last_card(msg)
-        assert "Ta’mni tanlang" in txt
+        assert "Ta’mini tanlang" in txt
         idx = len(flavors) - 1
         assert f"flavor:{idx}" in cbs
         _reset_mocks(msg)
@@ -255,7 +362,7 @@ async def test_every_product_full_dynamic_order_flow_and_persistence(
 
     if expect_size:
         cbs, txt = _last_card(msg)
-        assert "Hajm va narxni tanlang" in txt
+        assert "Hajmini tanlang" in txt
         assert f"size:{expected_size}" in cbs
         _reset_mocks(msg)
         await _callback(msg, state, bot, f"size:{expected_size}")
@@ -326,12 +433,20 @@ async def test_every_product_full_dynamic_order_flow_and_persistence(
         rows = (await db.scalars(select(m.CartItem))).all()
         assert len(rows) == 1
         saved = rows[0]
+        saved_id = saved.id
         assert saved.product_id == target_id
         assert saved.quantity == 2
         assert saved.size == expected_size
         assert saved.temperature == expected_temp
         assert saved.flavor == expected_flavor
         assert saved.sugar == expected_sugar
+
+    # Remove product from cart and verify PostgreSQL cart returns to empty cleanly.
+    _reset_mocks(msg)
+    await _callback(msg, state, bot, "remove:" + saved_id)
+    assert "Hali ichimlik tanlamadingiz" in msg.answer.call_args.args[0]
+    async with factory() as db:
+        assert await db.scalar(select(func.count()).select_from(m.CartItem)) == 0
 
 
 async def test_cart_persistence_distinct_configs_restart_checkout_and_admin_notification(
@@ -350,12 +465,13 @@ async def test_cart_persistence_distinct_configs_restart_checkout_and_admin_noti
     await real.run(factory=factory)
     americano_id = identity("real:product:americano")
     lemon_tea_id = identity("real:product:lemon-tea")
+    bardak_tea_id = identity("real:product:bardak-tea")
 
     async with factory.begin() as db:
         cust = await handlers.customer(db, 789456, "Persistent Shopper")
         cust.phone = "+998901112233"
         admin_token = await telegram_admin.issue(db, "admin")
-        admin_user = await telegram_admin.redeem(db, admin_token, 5098008350, "coffeeup_owner")
+        admin_user = await telegram_admin.redeem(db, admin_token, 5098008350, "ibragimov_kh")
         card_setting = await db.scalar(
             select(m.PaymentSetting).where(m.PaymentSetting.method == "CARD_TRANSFER")
         )
@@ -373,7 +489,7 @@ async def test_cart_persistence_distinct_configs_restart_checkout_and_admin_noti
             card_setting.recipient = "COFFEEUP MCHJ"
             card_setting.card_number = "8600123456789012"
 
-    # Admin configures multi-size pricing for Amerikano & Limon choy directly via Telegram Admin Bot.
+    # Admin updates S, L, fixed price, Bardak choy missing price/toggle, flavors, and temperatures via Admin Bot.
     a_state, a_bot, a_msg = _context(5098008350), AsyncMock(spec=Bot), _message("/admin", 5098008350)
 
     async def admin_cb(data: str):
@@ -387,26 +503,38 @@ async def test_cart_persistence_distinct_configs_restart_checkout_and_admin_noti
         (americano_id, "S", 18000, 1),
         (americano_id, "L", 24000, 2),
         (lemon_tea_id, "M", 12000, 1),
+        (bardak_tea_id, "M", 14000, 1),
     ):
         await admin_cb(f"price:{pid}:{size}:{ver}")
         a_msg.text = str(price)
         await bot_admin.on_message(a_msg, a_state, a_bot)
         await admin_cb("yes")
 
-    # Admin can toggle HOT/COLD and delete secondary size safely without redeploying.
-    await admin_cb(f"dv:{americano_id}:L:3")
-    await admin_cb(f"price:{americano_id}:M:4")
-    a_msg.text = "22000"
-    await bot_admin.on_message(a_msg, a_state, a_bot)
-    await admin_cb("yes")
+    # Admin toggles Bardak choy off and back on, and adds Karamel flavor to Amerikano.
+    await admin_cb(f"toggle:{bardak_tea_id}:2")
+    async with factory() as db:
+        assert (await db.get(m.Product, bardak_tea_id)).active is False
+    await admin_cb(f"toggle:{bardak_tea_id}:3")
+    await admin_cb(f"flavors:{americano_id}")
+    await admin_cb(f"tf:{americano_id}:1:3")
+
+    # Routine seeder re-run must preserve admin edits and updated prices.
+    await real.run(factory=factory)
+    async with factory() as db:
+        amer_vars = (
+            await db.scalars(select(m.Variant).where(m.Variant.product_id == americano_id))
+        ).all()
+        assert {v.size: v.price for v in amer_vars} == {"S": 18000, "L": 24000}
+        amer_prod = await db.get(m.Product, americano_id)
+        assert amer_prod is not None and amer_prod.flavors == ["Klassik", "Karamel"]
 
     state, bot, msg = _context(), AsyncMock(spec=Bot), _message()
     await _callback(msg, state, bot, "branch:" + seed["branch"])
 
-    # Add Amerikano (HOT, S, Shakarsiz) AND Amerikano (COLD, M, Ko'p) AND Limon choy -> 3 distinct cart lines.
+    # Add Amerikano (HOT, Klassik, S, Shakarsiz) AND Amerikano (COLD, Karamel, L, Ko'p) AND Limon choy -> 3 distinct cart lines.
     for step_seq in (
-        ("product:" + americano_id, "temp:HOT", "size:S", "sugar:0", "add"),
-        ("product:" + americano_id, "temp:COLD", "size:M", "sugar:3", "add"),
+        ("product:" + americano_id, "temp:HOT", "flavor:0", "size:S", "sugar:0", "add"),
+        ("product:" + americano_id, "temp:COLD", "flavor:1", "size:L", "sugar:3", "add"),
         ("product:" + lemon_tea_id, "add"),
     ):
         for step in step_seq:
@@ -423,12 +551,12 @@ async def test_cart_persistence_distinct_configs_restart_checkout_and_admin_noti
     await _callback(msg, restarted_state, bot, "cart")
     cart_text = msg.answer.call_args.args[0]
     assert "Amerikano" in cart_text and "Limon choy" in cart_text
-    assert "52 000 so‘m" in cart_text  # 18 000 + 22 000 + 12 000
+    assert "54 000 so‘m" in cart_text  # 18 000 + 24 000 + 12 000
     assert "10 000 so‘m" in cart_text
     assert "BEPUL" in cart_text
-    assert "62 000 so‘m" in cart_text
+    assert "64 000 so‘m" in cart_text
 
-    # Decrement Limon choy qty 1 -> 0 removes it cleanly without ValidationError; clearing requires confirmation.
+    # Decrement Limon choy qty 1 -> 0 removes it cleanly; clearing requires confirmation.
     _reset_mocks(msg)
     await _callback(msg, restarted_state, bot, f"qty:{lemon_item_id}:-1")
     async with factory() as db:
@@ -458,26 +586,46 @@ async def test_cart_persistence_distinct_configs_restart_checkout_and_admin_noti
     _reset_mocks(msg)
     await _callback(msg, restarted_state, bot, "pay:CARD_TRANSFER")
     quote_txt = msg.answer.call_args.args[0]
-    assert "40 000 so‘m" in quote_txt and "10 000 so‘m" in quote_txt and "50 000 so‘m" in quote_txt
+    assert "42 000 so‘m" in quote_txt and "10 000 so‘m" in quote_txt and "52 000 so‘m" in quote_txt
+
+    # Mid-checkout price change requires customer re-confirmation instead of using stale quote.
+    await admin_cb(f"price:{americano_id}:L:4")
+    a_msg.text = "26000"
+    await bot_admin.on_message(a_msg, a_state, a_bot)
+    await admin_cb("yes")
+
+    _reset_mocks(msg)
+    await _callback(msg, restarted_state, bot, "confirm")
+    assert "Mahsulot narxi yangilandi" in msg.answer.call_args.args[0]
+    assert "44 000 so‘m" in msg.answer.call_args.args[0] and "54 000 so‘m" in msg.answer.call_args.args[0]
+
+    _reset_mocks(msg)
     await _callback(msg, restarted_state, bot, "confirm")
     assert "Buyurtma qabul qilindi" in msg.answer.call_args.args[0]
 
-    # Admin notification card renders every line item config, unit price, and GPS coordinates.
+    # Admin notification card renders every line item config, unit price, and GPS coordinates;
+    # later price edit never mutates historical order snapshot.
+    await admin_cb(f"price:{americano_id}:S:5")
+    a_msg.text = "99000"
+    await bot_admin.on_message(a_msg, a_state, a_bot)
+    await admin_cb("yes")
+
     async with factory() as db:
         order = await db.scalar(select(m.Order))
         assert order is not None
         payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == order.id))
         assert payment is not None and payment.status == "UNPAID"
         assert (order.subtotal, order.order_surcharge, order.delivery_fee, order.total) == (
-            40000,
+            44000,
             10000,
             0,
-            50000,
+            54000,
         )
         card_text, _ = await bot_admin.order_card(db, admin_user, order.id, new_order=True)
         assert "Amerikano" in card_text
         assert "Issiq" in card_text and "Sovuq" in card_text
-        assert "Kichik" in card_text and "O‘rtacha" in card_text
+        assert "Kichik" in card_text and "Katta" in card_text
+        assert "Karamel" in card_text
         assert "Shakarsiz" in card_text and "Ko‘p" in card_text
         assert "41.31110, 69.27970" in card_text
         assert "10 000 so‘m" in card_text and "BEPUL" in card_text

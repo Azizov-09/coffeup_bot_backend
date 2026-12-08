@@ -83,26 +83,26 @@ async def test_real_catalog_dry_run_repeat_edits_and_draft_safety(client, seed, 
     async with factory() as db:
         assert await db.scalar(select(func.count()).select_from(m.Product)) == 1
     report = await real.run(factory=factory)
-    assert report['active_products'] == 3 and report['draft_products'] == 13
-    assert len(report['price_confirmation_required']) == 13
+    assert report['active_products'] == 15 and report['draft_products'] == 1
+    assert report['price_confirmation_required'] == ['bardak-tea']
     async with factory.begin() as db:
-        variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == identity('real:product:iced-latte')))
-        assert variant.price == 25000 and variant.size == 'M'
+        variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == identity('real:product:iced-latte'), m.Variant.size == 'S'))
+        assert variant is not None and variant.price == 25000
         variant.price = 27000
     report = await real.run(factory=factory)
     assert report['products_created'] == 0 and report['products_skipped'] == 16
     async with factory() as db:
-        assert (await db.scalar(select(m.Variant).where(m.Variant.product_id == identity('real:product:iced-latte')))).price == 27000
+        assert (await db.scalar(select(m.Variant).where(m.Variant.product_id == identity('real:product:iced-latte'), m.Variant.size == 'S'))).price == 27000
     await login(client, 'admin')
     archived = (await client.get('/api/v1/products', params={'status': 'archived', 'page_size': 100})).json()
-    assert archived['total'] == 13
-    draft = next(p for p in archived['items'] if p['name'] == 'Latte')
+    assert archived['total'] == 1
+    draft = next(p for p in archived['items'] if p['name'] == 'Bardak choy')
     assert draft['variants'] == [] and not draft['active']
     await login(client, 'customer')
     body = checkout_data(seed)
     body['items'][0].update(product_id=draft['id'], size='M')
     assert (await client.post('/api/v1/orders/quote', json=body)).status_code == 400
-    body['items'][0].update(product_id=identity('real:product:iced-latte'), temperature='COLD', flavor='Vanil')
+    body['items'][0].update(product_id=identity('real:product:iced-latte'), size='S', temperature='COLD', flavor='Vanil')
     quote = await client.post('/api/v1/orders/quote', json=body)
     assert quote.status_code == 200, quote.text
     assert quote.json()['total'] == 37000
@@ -430,8 +430,8 @@ async def test_admin_categories_draft_toggle_guard_search_reset_and_expanded_rep
         res = await click(action_data)
         assert not res.answer.call_args.kwargs.get('show_alert'), action_data
 
-    # Unpriced draft cannot be toggled active via callback or button.
-    draft_id = identity('real:product:latte')
+    # Unpriced draft (Bardak choy) cannot be toggled active via callback or button.
+    draft_id = identity('real:product:bardak-tea')
     res = await click('product:' + draft_id)
     assert not res.answer.call_args.kwargs.get('show_alert')
     last_markup = msg.edit_text.call_args.kwargs['reply_markup']
@@ -563,16 +563,16 @@ async def test_packaged_product_images_fallback_and_restore_preserve_custom_and_
     order = await create_order(client, seed, key="media-preserve-order")
 
     async with factory.begin() as db:
-        latte_variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == identity("real:product:iced-latte")))
+        latte_variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == identity("real:product:iced-latte"), m.Variant.size == "S"))
         assert latte_variant is not None
         latte_variant.price = 27000
         packaged_products = list(
             (await db.scalars(select(m.Product).join(m.SeedRecord, m.SeedRecord.resource_id == m.Product.id).where(m.SeedRecord.key.like("real:product:%")))).all()
         )
     assert len(packaged_products) == 16
-    active_ids = {identity("real:product:espresso"), identity("real:product:iced-latte"), identity("real:product:mojito")}
-    assert {p.id for p in packaged_products if p.active} == active_ids
-    assert sum(1 for p in packaged_products if not p.active) == 13
+    draft_id = identity("real:product:bardak-tea")
+    assert {p.id for p in packaged_products if p.active} == {p.id for p in packaged_products if p.id != draft_id}
+    assert sum(1 for p in packaged_products if not p.active) == 1
     assert all(p.image_path and p.image_path.startswith("catalog-") and p.image_path.endswith(".webp") for p in packaged_products)
 
     # Simulate missing packaged image files in STORAGE_PATH (e.g. cold Render disk or missing deploy files).
@@ -633,7 +633,7 @@ async def test_packaged_product_images_fallback_and_restore_preserve_custom_and_
 
     # Confirmed price edits, orders, payments, and custom image path must remain intact.
     async with factory() as db:
-        preserved_variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == identity("real:product:iced-latte")))
+        preserved_variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == identity("real:product:iced-latte"), m.Variant.size == "S"))
         assert preserved_variant is not None and preserved_variant.price == 27000
         preserved_order = await db.get(m.Order, order["id"])
         preserved_payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == order["id"]))
@@ -714,11 +714,12 @@ async def test_admin_price_auto_activates_sale_and_separate_menu_visibility(seed
     monkeypatch.setattr(handlers, "SessionFactory", factory)
 
     await real.run(factory=factory)
+    bardak_id = identity("real:product:bardak-tea")
     latte_id = identity("real:product:latte")
     async with factory() as db:
-        latte = await db.get(m.Product, latte_id)
-        assert latte is not None and latte.menu_visible is True and latte.active is False
-        assert (latte.price_min, latte.price_max) == (20000, 25000)
+        bardak = await db.get(m.Product, bardak_id)
+        assert bardak is not None and bardak.menu_visible is True and bardak.active is False
+        assert (bardak.price_min, bardak.price_max) == (None, None)
 
     msg, state, bot = message("/admin"), context(), AsyncMock(spec=Bot)
     msg.chat.id = msg.from_user.id
@@ -734,29 +735,32 @@ async def test_admin_price_auto_activates_sale_and_separate_menu_visibility(seed
         await bot_admin.on_callback(query, state, bot)
         return query
 
-    # Setting a confirmed price on an unpriced range product automatically prepares it for sale.
-    await admin_click(f"price:{latte_id}:M:1")
-    msg.text = "23000"
+    # Setting a confirmed price on unpriced Bardak choy automatically prepares it for sale.
+    await admin_click(f"price:{bardak_id}:M:1")
+    msg.text = "14000"
     await bot_admin.on_message(msg, state, bot)
     assert not (await admin_click("yes")).answer.call_args.kwargs.get("show_alert")
 
     async with factory() as db:
-        latte_after = await db.get(m.Product, latte_id)
-        variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == latte_id))
-        assert latte_after is not None and latte_after.active is True and latte_after.menu_visible is True
-        assert (latte_after.price_min, latte_after.price_max) == (None, None)
-        assert variant is not None and variant.price == 23000
+        bardak_after = await db.get(m.Product, bardak_id)
+        variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == bardak_id))
+        assert bardak_after is not None and bardak_after.active is True and bardak_after.menu_visible is True
+        assert (bardak_after.price_min, bardak_after.price_max) == (None, None)
+        assert variant is not None and variant.price == 14000
 
-    # Customer bot now lets user pick Latte variants and add to cart.
+    # Customer bot now lets user order Bardak choy and also pick Latte S/L + HOT/COLD.
     cust_msg, cust_state = message(telegram_id=987654), context()
     cust_msg.answer_photo = AsyncMock()
     cust_query = MagicMock(spec=CallbackQuery)
     cust_query.message, cust_query.from_user, cust_query.answer = cust_msg, cust_msg.from_user, AsyncMock()
     cust_query.data = "branch:" + seed["branch"]
     await handlers.on_callback(cust_query, cust_state, bot)
+    cust_query.data = "product:" + bardak_id
+    await handlers.on_callback(cust_query, cust_state, bot)
+    assert "14 000 so‘m" in cust_msg.answer_photo.call_args.kwargs["caption"]
     cust_query.data = "product:" + latte_id
     await handlers.on_callback(cust_query, cust_state, bot)
-    assert "23 000 so‘m" in cust_msg.answer_photo.call_args.kwargs["caption"]
+    assert "20 000 – 25 000 so‘m" in cust_msg.answer_photo.call_args.kwargs["caption"]
     latte_markup = cust_msg.answer_photo.call_args.kwargs["reply_markup"]
     assert any(b.callback_data == "temp:HOT" for r in latte_markup.inline_keyboard for b in r)
     cust_msg.edit_text = AsyncMock()
@@ -783,7 +787,9 @@ async def test_admin_price_auto_activates_sale_and_separate_menu_visibility(seed
     repeat = await real.run(factory=factory)
     assert repeat["products_created"] == 0 and repeat["products_skipped"] == 16
     async with factory() as db:
+        same_bardak = await db.get(m.Product, bardak_id)
         same_latte = await db.get(m.Product, latte_id)
+        assert same_bardak is not None and same_bardak.active is True
         assert same_latte is not None and same_latte.menu_visible is False and same_latte.active is True
         assert (await db.scalar(select(func.count()).select_from(m.SeedRecord).where(m.SeedRecord.key.like("real:product:%")))) == 16
 

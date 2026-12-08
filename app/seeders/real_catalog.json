@@ -41,11 +41,17 @@
       "name": "Sutli kokteyl",
       "sort_order": 1,
       "description": "Sutli salqin kokteyl.",
-      "menu_price_candidates": [
-        20000,
-        25000
+      "variants": [
+        {
+          "size": "S",
+          "price": 20000
+        },
+        {
+          "size": "L",
+          "price": 25000
+        }
       ],
-      "pricing_status": "VARIANT_MAPPING_REQUIRED",
+      "pricing_status": "CONFIRMED",
       "temperature": [
         "COLD"
       ],
@@ -60,11 +66,17 @@
       "name": "Shokoladli kokteyl",
       "sort_order": 2,
       "description": "Shokoladli salqin kokteyl.",
-      "menu_price_candidates": [
-        20000,
-        25000
+      "variants": [
+        {
+          "size": "S",
+          "price": 20000
+        },
+        {
+          "size": "L",
+          "price": 25000
+        }
       ],
-      "pricing_status": "VARIANT_MAPPING_REQUIRED",
+      "pricing_status": "CONFIRMED",
       "temperature": [
         "COLD"
       ],
@@ -95,11 +107,20 @@
       "name": "Amerikano",
       "sort_order": 4,
       "description": "Klassik qora kofe.",
-      "menu_price_candidates": [
-        20000,
-        25000
+      "variants": [
+        {
+          "size": "S",
+          "price": 20000
+        },
+        {
+          "size": "L",
+          "price": 25000
+        }
       ],
-      "pricing_status": "VARIANT_MAPPING_REQUIRED",
+      "pricing_status": "CONFIRMED",
+      "flavors": [
+        "Klassik"
+      ],
       "temperature": [
         "HOT",
         "COLD"
@@ -115,18 +136,25 @@
       "name": "Latte",
       "sort_order": 5,
       "description": "Espresso va sut asosidagi kofe.",
-      "menu_price_candidates": [
-        20000,
-        25000
+      "variants": [
+        {
+          "size": "S",
+          "price": 20000
+        },
+        {
+          "size": "L",
+          "price": 25000
+        }
       ],
-      "pricing_status": "VARIANT_MAPPING_REQUIRED",
+      "pricing_status": "CONFIRMED",
       "flavors": [
         "Klassik",
         "Karamel",
         "Vanil"
       ],
       "temperature": [
-        "HOT"
+        "HOT",
+        "COLD"
       ],
       "image_search": "Hot latte coffee in transparent glass cafe photography",
       "image_filename": "latte.webp",
@@ -139,18 +167,25 @@
       "name": "Kapuchino",
       "sort_order": 6,
       "description": "Sut ko'pigi bilan tayyorlanadigan kofe.",
-      "menu_price_candidates": [
-        20000,
-        25000
+      "variants": [
+        {
+          "size": "S",
+          "price": 20000
+        },
+        {
+          "size": "L",
+          "price": 25000
+        }
       ],
-      "pricing_status": "VARIANT_MAPPING_REQUIRED",
+      "pricing_status": "CONFIRMED",
       "flavors": [
         "Klassik",
         "Karamel",
         "Vanil"
       ],
       "temperature": [
-        "HOT"
+        "HOT",
+        "COLD"
       ],
       "image_search": "Cappuccino latte art ceramic cup premium cafe photography",
       "image_filename": "cappuccino.webp",
@@ -163,7 +198,16 @@
       "name": "Ays latte",
       "sort_order": 7,
       "description": "Muz va sut bilan tayyorlanadigan salqin kofe.",
-      "price": 25000,
+      "variants": [
+        {
+          "size": "S",
+          "price": 25000
+        },
+        {
+          "size": "L",
+          "price": 25000
+        }
+      ],
       "pricing_status": "CONFIRMED",
       "flavors": [
         "Klassik",
@@ -171,6 +215,7 @@
         "Vanil"
       ],
       "temperature": [
+        "HOT",
         "COLD"
       ],
       "image_search": "Iced latte coffee in tall glass premium cafe photography",
@@ -184,14 +229,24 @@
       "name": "Espresso",
       "sort_order": 8,
       "description": "Quyuq va xushbo'y kofe.",
-      "price": 20000,
+      "variants": [
+        {
+          "size": "S",
+          "price": 20000
+        },
+        {
+          "size": "L",
+          "price": 20000
+        }
+      ],
       "pricing_status": "CONFIRMED",
       "flavors": [
         "Klassik",
         "Amerikana"
       ],
       "temperature": [
-        "HOT"
+        "HOT",
+        "COLD"
       ],
       "image_search": "Espresso coffee in small ceramic cup",
       "image_filename": "espresso.webp",
@@ -204,11 +259,8 @@
       "name": "Medovik",
       "sort_order": 9,
       "description": "Asalli qatlamli tort.",
-      "menu_price_candidates": [
-        10000,
-        15000
-      ],
-      "pricing_status": "INDIVIDUAL_PRICE_REQUIRED",
+      "price": 10000,
+      "pricing_status": "CONFIRMED",
       "image_search": "Medovik honey layer cake slice",
       "image_filename": "medovik.webp",
       "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
@@ -220,11 +272,8 @@
       "name": "Brauni",
       "sort_order": 10,
       "description": "Shokoladli desert.",
-      "menu_price_candidates": [
-        10000,
-        15000
-      ],
-      "pricing_status": "INDIVIDUAL_PRICE_REQUIRED",
+      "price": 10000,
+      "pricing_status": "CONFIRMED",
       "image_search": "Chocolate brownie dessert",
       "image_filename": "brownie.webp",
       "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
@@ -236,11 +285,8 @@
       "name": "Kruasan",
       "sort_order": 11,
       "description": "Qatlamli pishiriq.",
-      "menu_price_candidates": [
-        10000,
-        15000
-      ],
-      "pricing_status": "INDIVIDUAL_PRICE_REQUIRED",
+      "price": 10000,
+      "pricing_status": "CONFIRMED",
       "image_search": "Golden butter croissant bakery photography",
       "image_filename": "croissant.webp",
       "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
@@ -252,11 +298,8 @@
       "name": "Pirog",
       "sort_order": 12,
       "description": "Pirog deserti.",
-      "menu_price_candidates": [
-        10000,
-        15000
-      ],
-      "pricing_status": "INDIVIDUAL_PRICE_REQUIRED",
+      "price": 10000,
+      "pricing_status": "CONFIRMED",
       "image_search": "Cafe pie dessert slice",
       "image_filename": "pie.webp",
       "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
@@ -268,11 +311,8 @@
       "name": "Paxlava",
       "sort_order": 13,
       "description": "Qatlamli sharqona shirinlik.",
-      "menu_price_candidates": [
-        10000,
-        15000
-      ],
-      "pricing_status": "INDIVIDUAL_PRICE_REQUIRED",
+      "price": 10000,
+      "pricing_status": "CONFIRMED",
       "image_search": "Traditional pistachio baklava dessert",
       "image_filename": "baklava.webp",
       "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
@@ -284,8 +324,8 @@
       "name": "Choco Fruit",
       "sort_order": 14,
       "description": "Shokoladli mevali desert.",
-      "price": null,
-      "pricing_status": "PRICE_REQUIRED",
+      "price": 30000,
+      "pricing_status": "CONFIRMED",
       "image_search": "Fresh fruit bowl with chocolate drizzle dessert",
       "image_filename": "choco-fruit.webp",
       "image_source": "AI-generated for this project on 2026-12-02; generic product illustration",
@@ -313,8 +353,8 @@
       "name": "Limon choy",
       "sort_order": 16,
       "description": "Limonli choy.",
-      "price": null,
-      "pricing_status": "PRICE_REQUIRED",
+      "price": 15000,
+      "pricing_status": "CONFIRMED",
       "temperature": [
         "HOT"
       ],
