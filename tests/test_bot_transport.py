@@ -102,6 +102,7 @@ async def test_offline_bot_gps_manual_address_and_cancel_navigation(seed, factor
     monkeypatch.setattr(handlers, "SessionFactory", factory)
     state, bot, msg = context(), AsyncMock(spec=Bot), message()
     await state.set_state("address")
+    await state.update_data(branch_id=seed["branch"], fulfillment="DELIVERY")
     msg.location = SimpleNamespace(latitude=41.31, longitude=69.28)
     await handlers.on_message(msg, state, bot)
     assert (await state.get_data())["address"]["latitude"] == 41.31
@@ -440,7 +441,7 @@ async def test_bot_product_detail_fallback_logs_and_orders_on_missing_or_rejecte
     # Ordering must proceed end-to-end despite missing media.
     for step in ("temp:HOT", "flavor:0", "size:S", "sugar:0", "add", "checkout", "fulfill:PICKUP", "pay:CASH", "confirm"):
         await callback(msg, state, bot, step)
-    assert "Buyurtma qabul qilindi" in msg.answer.call_args.args[0]
+    assert "BUYURTMANGIZ QABUL QILINDI!" in msg.answer.call_args.args[0]
 
     # Telegram Bot API error during sendPhoto must log and fall back to text without breaking ordering.
     caplog.clear()

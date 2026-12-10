@@ -36,6 +36,37 @@ def distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 6371.0088 * 2 * math.asin(min(1, math.sqrt(h)))
 
 
+def validate_delivery_location(branch: m.Branch, address: s.AddressIn) -> float | None:
+    values = (branch.latitude, branch.longitude, branch.delivery_radius_km)
+    require(
+        all(math.isfinite(float(value)) for value in values)
+        and -90 <= branch.latitude <= 90
+        and -180 <= branch.longitude <= 180
+        and branch.delivery_radius_km > 0,
+        "DELIVERY_CONFIG_INVALID",
+        "Yetkazib berish sozlamasi noto‘g‘ri. Iltimos, operator bilan bog‘laning",
+        409,
+    )
+    if address.latitude is None or address.longitude is None:
+        return None
+    require(
+        math.isfinite(address.latitude)
+        and math.isfinite(address.longitude)
+        and -90 <= address.latitude <= 90
+        and -180 <= address.longitude <= 180,
+        "INVALID_LOCATION",
+        "Lokatsiya koordinatalari noto‘g‘ri",
+        422,
+    )
+    km = distance(branch.latitude, branch.longitude, address.latitude, address.longitude)
+    require(
+        km <= branch.delivery_radius_km,
+        "OUTSIDE_DELIVERY_AREA",
+        "Yetkazib berish hududidan tashqarida",
+    )
+    return km
+
+
 def branch_open(branch: m.Branch, at: datetime | None = None) -> bool:
     current = (at or m.now()).astimezone(ZoneInfo("Asia/Tashkent")).strftime("%H:%M")
     if branch.opens_at == branch.closes_at:
@@ -105,8 +136,7 @@ async def price(db: AsyncSession, customer: m.User, data: s.Checkout) -> s.Quote
         require(data.address is not None, "ADDRESS_REQUIRED", "Manzil kiriting")
         assert data.address is not None
         if data.address.latitude is not None and data.address.longitude is not None:
-            km = distance(branch.latitude, branch.longitude, data.address.latitude, data.address.longitude)
-            require(km <= branch.delivery_radius_km, "OUTSIDE_DELIVERY_AREA", "Yetkazib berish hududidan tashqarida")
+            km = validate_delivery_location(branch, data.address)
         delivery_fee = 0  # Customer delivery and taxi fees are always free.
     discount = 0
     if data.promo_code:
@@ -140,8 +170,47 @@ async def notify(db: AsyncSession, order: m.Order, message: str, *, receipt_id: 
     payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == order.id))
     occurrence = receipt_id or str(payment.version if event.startswith("PAYMENT_") and payment else order.version)
     recipients = (await db.scalars(select(m.User).where(m.User.id.in_(targets)))).all()
+    notification_text = f"Buyurtma {order.number}: {message}"
+    if event == "NEW":
+        customer = await get(db, m.User, order.customer_id)
+        items = (
+            await db.scalars(
+                select(m.OrderItem)
+                .where(m.OrderItem.order_id == order.id)
+                .order_by(m.OrderItem.id)
+            )
+        ).all()
+        item_lines = [
+            f"- {item.snapshot.get('name', 'Mahsulot')} ({item.snapshot.get('size', '')}) "
+            f"x{item.quantity} = {item.unit_price * item.quantity if item.unit_price is not None else 0} UZS"
+            for item in items
+        ]
+        address = order.address_snapshot or {}
+        gps = (
+            f"{address.get('latitude')},{address.get('longitude')}"
+            if address.get("latitude") is not None and address.get("longitude") is not None
+            else "Mavjud emas"
+        )
+        written_address = address.get("address") or "Mavjud emas"
+        notification_text = (
+            f"Yangi buyurtma #{order.number}\n"
+            f"Mijoz: {customer.name}\nTelefon: {customer.phone or 'Mavjud emas'}\n"
+            + "\n".join(item_lines)
+            + f"\nMahsulotlar jami: {order.subtotal} UZS"
+            f"\nUstama: {order.order_surcharge} UZS"
+            f"\nYetkazib berish: {order.delivery_fee} UZS"
+            f"\nChegirma: {order.discount} UZS"
+            f"\nBonus: {order.bonus_spent} UZS"
+            f"\nYakuniy to‘lov: {order.total} UZS"
+            f"\nTo‘lov usuli: {payment.method if payment else 'Mavjud emas'}"
+            f"\nTo‘lov holati: {payment.status if payment else 'Mavjud emas'}"
+            f"\nBuyurtma turi: {order.fulfillment}"
+            f"\nGPS: {gps}"
+            f"\nManzil: {written_address}"
+            f"\nVaqt: {order.created_at.isoformat()}"
+        )
     for target in recipients:
-        await db.execute(insert(m.Notification).values(user_id=target.id, required_role=target.role, order_id=order.id, receipt_id=receipt_id, event=event, event_key=f"{order.id}:{event}:{occurrence}:{target.id}", text=f"Buyurtma {order.number}: {message}").on_conflict_do_nothing(index_elements=["event_key"]))
+        await db.execute(insert(m.Notification).values(user_id=target.id, required_role=target.role, order_id=order.id, receipt_id=receipt_id, event=event, event_key=f"{order.id}:{event}:{occurrence}:{target.id}", text=notification_text).on_conflict_do_nothing(index_elements=["event_key"]))
 
 
 async def checkout(db: AsyncSession, actor: m.User, data: s.Checkout, key: str) -> m.Order:

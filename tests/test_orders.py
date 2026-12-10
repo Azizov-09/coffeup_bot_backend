@@ -4,7 +4,10 @@ import io
 from PIL import Image
 from sqlalchemy import func, select
 
+from app.core.errors import DomainError
 from app.db import models as m
+from app.modules import orders
+from app.modules import schemas as s
 from tests.conftest import checkout_data, create_order, login
 
 
@@ -40,6 +43,29 @@ async def test_cash_delivery_lifecycle_and_branch_privacy(client, seed):
     assert order["status"] == "COMPLETED"
     await login(client, "customer")
     assert (await client.get("/api/v1/auth/me")).json()["bonus_balance"] == 1050
+
+
+async def test_delivery_zone_boundary_outside_and_invalid_config(seed, factory):
+    async with factory() as db:
+        branch = await db.get(m.Branch, seed["branch"])
+        inside = s.AddressIn(latitude=branch.latitude, longitude=branch.longitude)
+        assert orders.validate_delivery_location(branch, inside) == 0
+
+        outside = s.AddressIn(latitude=42.0, longitude=69.28)
+        try:
+            orders.validate_delivery_location(branch, outside)
+        except DomainError as exc:
+            assert exc.code == "OUTSIDE_DELIVERY_AREA"
+        else:
+            raise AssertionError("Outside GPS location was accepted")
+
+        branch.delivery_radius_km = 0
+        try:
+            orders.validate_delivery_location(branch, inside)
+        except DomainError as exc:
+            assert exc.code == "DELIVERY_CONFIG_INVALID"
+        else:
+            raise AssertionError("Invalid delivery configuration was accepted")
 
 
 async def test_duplicate_checkout_is_atomic(client, seed, factory):

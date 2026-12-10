@@ -476,6 +476,54 @@ async def _send_checkout_quote(
     )
 
 
+async def _show_pre_payment_summary(
+    message: Message,
+    state: FSMContext,
+    sender_id: int,
+    sender_name: str,
+) -> s.Quote:
+    data = await state.get_data()
+    async with SessionFactory.begin() as db:
+        user = await customer(db, sender_id, sender_name)
+        body = await checkout_body(db, user, {**data, "payment_method": "CASH"})
+        quote = await orders.price(db, user, body)
+    item_lines = []
+    for item in quote.items:
+        variant = f"{escape(size_label(item.size))}" if item.size else ""
+        item_lines.append(
+            f"{product_emoji(item.name)} {escape(item.name)}"
+            + (f" — {variant}" if variant else "")
+            + f"\n{money(item.unit_price)} × {item.quantity} = {money(item.unit_price * item.quantity)}"
+        )
+    location_text = (
+        "Lokatsiya tasdiqlandi"
+        if data.get("fulfillment") == "DELIVERY" and data.get("address", {}).get("latitude") is not None
+        else "Manzil tasdiqlandi"
+        if data.get("fulfillment") == "DELIVERY"
+        else "Olib ketish"
+    )
+    await state.update_data(
+        expected_total=quote.total,
+        checkout_payload={**body.model_dump(mode="json"), "expected_total": quote.total},
+    )
+    await message.answer(
+        "🧾 <b>BUYURTMANGIZ HISOB-KITOBI</b>\n\n"
+        + "\n\n".join(item_lines)
+        + "\n\n━━━━━━━━━━━━━━━━━━"
+        + f"\n🛒 Mahsulotlar jami: {money(quote.subtotal)}"
+        + f"\n📦 Buyurtma ustamasi: {money(quote.order_surcharge)}"
+        + "\n🛵 Yetkazib berish: BEPUL"
+        + (f"\n🏷 Chegirma: {money(quote.discount)}" if quote.discount else "")
+        + (f"\n🎁 Bonus: {money(quote.bonus_spent)}" if quote.bonus_spent else "")
+        + f"\n\n💰 <b>JAMI TO‘LOV: {money(quote.total)}</b>"
+        + f"\n\n📍 Buyurtma turi: {location_text}"
+        + "\n\n👇 To‘lov usulini tanlang:",
+        parse_mode="HTML",
+    )
+    await payment_choices(message, state)
+    return quote
+
+
 async def payment_choices(message: Message, state: FSMContext) -> None:
     async with SessionFactory() as db:
         settings_rows = (
@@ -485,6 +533,12 @@ async def payment_choices(message: Message, state: FSMContext) -> None:
                 )
             )
         ).all()
+    settings_rows = [
+        setting
+        for setting in settings_rows
+        if (setting.method == "CARD_TRANSFER" and bool(setting.card_number))
+        or (setting.method == "QR_TRANSFER" and bool(setting.qr_path))
+    ]
     rows = [[("Naqd pul", "pay:CASH")]]
     rows += [
         [("Kartaga o‘tkazma" if p.method == "CARD_TRANSFER" else "QR o‘tkazma", "pay:" + p.method)]
@@ -635,11 +689,30 @@ async def on_message(message: Message, state: FSMContext, bot: Bot) -> None:
                     apartment=parts[3],
                     instructions=parts[4],
                 )
-            async with SessionFactory.begin() as db:
-                user = await customer(db, sender.id, sender.full_name)
-                await customers.execute("addresses", "create", db, user, body=address)
-            await state.update_data(address=address.model_dump())
-            await payment_choices(message, state)
+            try:
+                async with SessionFactory.begin() as db:
+                    user = await customer(db, sender.id, sender.full_name)
+                    data = await state.get_data()
+                    branch = await get(db, m.Branch, data["branch_id"])
+                    if address.latitude is not None:
+                        orders.validate_delivery_location(branch, address)
+                    await customers.execute("addresses", "create", db, user, body=address)
+                await state.update_data(address=address.model_dump())
+                await _show_pre_payment_summary(message, state, sender.id, sender.full_name)
+            except DomainError as exc:
+                if exc.code == "OUTSIDE_DELIVERY_AREA":
+                    await message.answer(
+                        "Yetkazib berish hududidan tashqarida. Boshqa lokatsiya yuboring yoki olib ketishni tanlang.",
+                        reply_markup=inline(
+                            [
+                                [("📍 Qayta lokatsiya yuborish", "fulfill:DELIVERY")],
+                                [("🏪 Olib ketishni tanlash", "fulfill:PICKUP")],
+                                [("⬅️ Orqaga", "checkout")],
+                            ]
+                        ),
+                    )
+                else:
+                    raise
         elif current == "support" and text:
             async with SessionFactory.begin() as db:
                 user = await customer(db, sender.id, sender.full_name)
@@ -1270,7 +1343,7 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                 require(value in {"PICKUP", "DELIVERY"}, "INVALID_FULFILLMENT", "Tanlov noto‘g‘ri")
                 await state.update_data(fulfillment=value, address=None)
                 if value == "PICKUP":
-                    await payment_choices(message, state)
+                    await _show_pre_payment_summary(message, state, sender.id, sender.full_name)
                 else:
                     await state.set_state("address")
                     async with SessionFactory.begin() as db:
@@ -1295,13 +1368,28 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                         reply_markup=LOCATION,
                     )
             elif action == "saved":
-                async with SessionFactory.begin() as db:
-                    user = await customer(db, sender.id, sender.full_name)
-                    address = await get(db, m.Address, value)
-                    require(address.user_id == user.id, "FORBIDDEN", "Ruxsat yo‘q", 403)
-                    payload = s.AddressIn.model_validate(address).model_dump()
-                await state.update_data(address=payload)
-                await payment_choices(message, state)
+                try:
+                    async with SessionFactory.begin() as db:
+                        user = await customer(db, sender.id, sender.full_name)
+                        address = await get(db, m.Address, value)
+                        require(address.user_id == user.id, "FORBIDDEN", "Ruxsat yo‘q", 403)
+                        payload = s.AddressIn.model_validate(address).model_dump()
+                        data = await state.get_data()
+                        branch = await get(db, m.Branch, data["branch_id"])
+                        if payload.get("latitude") is not None:
+                            orders.validate_delivery_location(branch, s.AddressIn.model_validate(payload))
+                    await state.update_data(address=payload)
+                    await _show_pre_payment_summary(message, state, sender.id, sender.full_name)
+                except DomainError as exc:
+                    if exc.code == "OUTSIDE_DELIVERY_AREA":
+                        await message.answer(
+                            "Saqlangan manzil yetkazib berish hududidan tashqarida. Boshqa lokatsiya yoki olib ketishni tanlang.",
+                            reply_markup=inline(
+                                [[("📍 Yangi lokatsiya", "fulfill:DELIVERY")], [("🏪 Olib ketish", "fulfill:PICKUP")]]
+                            ),
+                        )
+                    else:
+                        raise
             elif action == "pay":
                 require(
                     bool(data.get("branch_id")) and bool(data.get("fulfillment")),
@@ -1329,10 +1417,42 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                         assert payment is not None
                         pid, transfer = payment.id, payment.method != "CASH"
                         phone = await contact_phone(db)
+                        order_items = (
+                            await db.scalars(
+                                select(m.OrderItem)
+                                .where(m.OrderItem.order_id == oid)
+                                .order_by(m.OrderItem.id)
+                            )
+                        ).all()
+                        item_lines = [
+                            f"{product_emoji(item.snapshot.get('name', ''))} "
+                            f"{escape(item.snapshot.get('name', 'Mahsulot'))}"
+                            + (f" — {escape(size_label(item.snapshot.get('size', 'M')))}" if item.snapshot.get("size") else "")
+                            + f" × {item.quantity}"
+                            for item in order_items
+                        ]
+                        payment_label = {
+                            "CASH": "Naqd pul",
+                            "CARD_TRANSFER": "Karta orqali",
+                            "QR_TRANSFER": "QR orqali",
+                        }[payment.method]
+                        success_text = (
+                            "✅ <b>BUYURTMANGIZ QABUL QILINDI!</b>\n\n"
+                            f"📦 Buyurtma: #{escape(number)}\n\n"
+                            + "\n".join(item_lines)
+                            + f"\n\n🛒 Mahsulotlar: {money(order.subtotal)}"
+                            + f"\n📦 Ustama: {money(order.order_surcharge)}"
+                            + f"\n🛵 Yetkazib berish: {'BEPUL' if order.delivery_fee == 0 else money(order.delivery_fee)}"
+                            + f"\n\n💰 <b>Jami to‘lov: {money(order.total)}</b>"
+                            + f"\n\n💳 To‘lov usuli: {payment_label}"
+                            + f"\n📍 Buyurtma turi: {'Yetkazib berish' if order.fulfillment == 'DELIVERY' else 'Olib ketish'}"
+                            + "\n📋 Holati: Operator tasdiqlashi kutilmoqda"
+                            + "\n\n🤎 COFFEEUP'ni tanlaganingiz uchun rahmat!"
+                        )
                     await state.update_data(promo_code=None, bonus_spend=0)
                     await answer_with_contact(
                         message,
-                        "✅ Buyurtma qabul qilindi: " + number,
+                        success_text,
                         phone,
                         reply_markup=inline(
                             [[("To‘lov va chek", "receipt:" + pid)]]
