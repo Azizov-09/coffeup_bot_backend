@@ -349,7 +349,10 @@ async def show_products(message: Message, branch_id: str | None = None, page: in
 async def show_cart(message: Message, telegram_id: int, name: str) -> None:
     async with SessionFactory.begin() as db:
         user = await customer(db, telegram_id, name)
+        await customers.cart(db, user, True)
         cart = await customers.cart_out(db, user)
+        for item in cart["items"]:
+            await customers.reconcile_cart_item(db, item)
         rows: list[list[tuple[str, str]]] = []
         lines: list[str] = ["🛒 <b>SIZNING SAVATINGIZ</b>", ""]
         subtotal = 0
@@ -1361,10 +1364,14 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
             elif action == "checkout":
                 async with SessionFactory.begin() as db:
                     user = await customer(db, sender.id, sender.full_name)
+                    await customers.cart(db, user, True)
                     cart_data = await customers.cart_out(db, user)
                     require(bool(cart_data["items"]), "EMPTY_CART", "Savatingiz bo‘sh")
                     for cart_item in cart_data["items"]:
-                        await customers.validate_item(db, s.CartItemIn.model_validate(cart_item))
+                        await customers.reconcile_cart_item(db, cart_item)
+                        await customers.validate_item(
+                            db, s.CartItemIn.model_validate(cart_item)
+                        )
                     branches = (
                         await db.scalars(
                             select(m.Branch)

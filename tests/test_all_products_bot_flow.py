@@ -16,7 +16,7 @@ from app.bot import handlers
 from app.core.business import is_coffee_product, ordered_temperatures, supports_sugar
 from app.core.errors import DomainError
 from app.db import models as m
-from app.modules import catalog, customers, files, telegram_admin
+from app.modules import catalog, customers, files, orders, telegram_admin
 from app.modules import schemas as s
 from app.seeders import real
 from app.seeders.base import identity
@@ -128,12 +128,32 @@ async def test_all_16_real_products_baseline_draft_and_confirmed_guards(
     # Service layer also rejects unpriced Bardak choy cleanly.
     async with factory.begin() as db:
         cust = await handlers.customer(db, 789456, "Draft Guard")
-        with pytest.raises(DomainError):
+        bardak = await db.get(m.Product, identity("real:product:bardak-tea"))
+        assert bardak is not None
+        bardak.active = True
+        with pytest.raises(DomainError, match="Narx hali tasdiqlanmagan"):
             await customers.validate_item(
-                db, s.CartItemIn(product_id=identity("real:product:bardak-tea"), size="M")
+                db, s.CartItemIn(product_id=bardak.id, size="M")
             )
         cart = await customers.cart_out(db, cust)
         assert cart["items"] == []
+        stale_unpriced_item = m.CartItem(
+            cart_id=cart["id"],
+            product_id=bardak.id,
+            size="M",
+            temperature="COLD",
+            flavor="Klassik",
+            sugar=0,
+            option_ids=[],
+            quantity=1,
+            version=1,
+        )
+        await customers.reconcile_cart_item(db, stale_unpriced_item)
+        with pytest.raises(DomainError, match="Narx hali tasdiqlanmagan"):
+            await customers.validate_item(
+                db, s.CartItemIn.model_validate(stale_unpriced_item)
+            )
+        bardak.active = False
 
 
 async def test_mandatory_business_catalog_pricing_and_hot_cold_equality(
@@ -179,6 +199,36 @@ async def test_mandatory_business_catalog_pricing_and_hot_cold_equality(
             assert prod is not None and prod.active is True
             rows = (await db.scalars(select(m.Variant).where(m.Variant.product_id == pid))).all()
             assert {v.size: v.price for v in rows} == size_map, slug
+
+        dessert_prices = {
+            entry["slug"]: entry["price"]
+            for entry in REAL_ENTRIES
+            if entry["category"] == "desserts"
+        }
+        assert dessert_prices
+        for slug, expected_price in dessert_prices.items():
+            pid = identity("real:product:" + slug)
+            product = await db.get(m.Product, pid)
+            assert product is not None
+            quote = await orders.price(
+                db,
+                user,
+                s.Checkout(
+                    branch_id=seed["branch"],
+                    fulfillment="PICKUP",
+                    payment_method="CASH",
+                    items=[
+                        s.CartItemIn(
+                            product_id=pid,
+                            size="M",
+                            temperature=product.temperatures[0],
+                            flavor=product.flavors[0],
+                            sugar=product.sugar_levels[0],
+                        )
+                    ],
+                ),
+            )
+            assert quote.subtotal == expected_price, slug
 
         # HOT and COLD prices are strictly identical across all 5 coffee products.
         for coffee_slug in ("americano", "latte", "cappuccino", "iced-latte", "espresso"):
@@ -240,6 +290,104 @@ async def test_mandatory_business_catalog_pricing_and_hot_cold_equality(
         assert (await db.scalars(select(m.Variant).where(m.Variant.product_id == bardak_id))).all() == []
         with pytest.raises(DomainError):
             await customers.validate_item(db, s.CartItemIn(product_id=bardak_id, size="M"))
+
+
+async def test_brownie_checkout_repairs_stale_single_variant_cart(seed, factory, tmp_path, monkeypatch):
+    storage = tmp_path / "brownie-checkout-storage"
+    storage.mkdir()
+    monkeypatch.setattr(files, "settings", lambda: SimpleNamespace(storage_path=storage))
+    monkeypatch.setattr(catalog, "settings", lambda: SimpleNamespace(storage_path=storage))
+    monkeypatch.setattr(
+        real, "settings", lambda: SimpleNamespace(environment="test", storage_path=storage)
+    )
+    monkeypatch.setattr(handlers, "SessionFactory", factory)
+    await real.run(factory=factory)
+
+    brownie_id = identity("real:product:brownie")
+    async with factory.begin() as db:
+        user = await handlers.customer(db, 789456, "Brownie Checkout")
+        user.phone = "+998901112233"
+        await customers.execute(
+            "cart",
+            "add",
+            db,
+            user,
+            body=s.CartItemIn(
+                product_id=brownie_id,
+                size="M",
+                temperature="COLD",
+                flavor="Klassik",
+                sugar=0,
+            ),
+        )
+        item = await db.scalar(select(m.CartItem))
+        assert item is not None
+        # This is a cart entry added against the old size/temperature configuration.
+        item.size = "S"
+        item.temperature = "HOT"
+        direct_quote = await orders.price(
+            db,
+            user,
+            s.Checkout(
+                branch_id=seed["branch"],
+                fulfillment="PICKUP",
+                payment_method="CASH",
+                items=[
+                    s.CartItemIn(
+                        product_id=brownie_id,
+                        size="S",
+                        temperature="HOT",
+                        flavor="Klassik",
+                        sugar=0,
+                    )
+                ],
+            ),
+        )
+        assert direct_quote.subtotal == 10000
+        assert (direct_quote.items[0].size, direct_quote.items[0].temperature) == (
+            "M",
+            "COLD",
+        )
+
+    state, bot, msg = _context(), AsyncMock(spec=Bot), _message()
+    await handlers.show_cart(msg, 789456, "Brownie Checkout")
+    assert "10 000 so‘m" in msg.answer.call_args.args[0]
+    assert "Davom etishdan oldin" not in msg.answer.call_args.args[0]
+    async with factory.begin() as db:
+        item = await db.scalar(select(m.CartItem))
+        assert item is not None
+        item.size = "S"
+        item.temperature = "HOT"
+    await _callback(msg, state, bot, "checkout")
+    assert any("Buyurtma qaysi filialga yuborilsin?" in call.args[0] for call in msg.answer.call_args_list)
+
+    async with factory() as db:
+        item = await db.scalar(select(m.CartItem))
+        assert item is not None and (item.size, item.temperature) == ("M", "COLD")
+
+    _reset_mocks(msg)
+    await _callback(msg, state, bot, "cbranch:" + seed["branch"])
+    await _callback(msg, state, bot, "fulfill:PICKUP")
+    _reset_mocks(msg)
+    await _callback(msg, state, bot, "pay:CASH")
+    assert "20 000 so‘m" in msg.answer.call_args.args[0]
+    _reset_mocks(msg)
+    await _callback(msg, state, bot, "confirm")
+
+    async with factory() as db:
+        order = await db.scalar(select(m.Order))
+        assert order is not None
+        assert (order.subtotal, order.order_surcharge, order.delivery_fee, order.total) == (
+            10000,
+            10000,
+            0,
+            20000,
+        )
+        order_item = await db.scalar(select(m.OrderItem).where(m.OrderItem.order_id == order.id))
+        assert order_item is not None
+        assert order_item.snapshot["size"] == "M"
+        assert order_item.snapshot["temperature"] == "COLD"
+        assert await db.scalar(select(func.count()).select_from(m.CartItem)) == 0
 
 
 @pytest.mark.parametrize("slug", [*ALL_REAL_SLUGS, "custom-raff"])

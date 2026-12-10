@@ -31,12 +31,40 @@ async def validate_item(db: AsyncSession, data: s.CartItemIn) -> None:
     category = await get(db, m.Category, product.category_id)
     require(product.active and category.active, "PRODUCT_UNAVAILABLE", "Mahsulot faol emas")
     require(data.flavor in product.flavors, "INVALID_FLAVOR", "Ta’m mavjud emas")
-    variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == product.id, m.Variant.size == data.size))
-    require(variant is not None and variant.price > 0, "UNPRICED_PRODUCT", "Narx hali tasdiqlanmagan")
+    variants = (
+        await db.scalars(select(m.Variant).where(m.Variant.product_id == product.id))
+    ).all()
+    require(bool(variants), "UNPRICED_PRODUCT", "Narx hali tasdiqlanmagan")
+    variant = next((variant for variant in variants if variant.size == data.size), None)
+    require(variant is not None, "INVALID_SIZE", "Hajm mavjud emas")
+    assert variant is not None
+    require(variant.price > 0, "UNPRICED_PRODUCT", "Narx hali tasdiqlanmagan")
     require(data.temperature in product.temperatures and data.sugar in product.sugar_levels, "INVALID_COMBINATION", "Tanlov noto‘g‘ri")
     for identity in data.option_ids:
         option = await get(db, m.ProductOption, identity)
         require(option.active and (not option.product_ids or product.id in option.product_ids), "INVALID_OPTION", "Qo‘shimcha mavjud emas")
+
+
+async def reconcile_cart_item(db: AsyncSession, item: m.CartItem) -> None:
+    product = await get(db, m.Product, item.product_id)
+    variants = (
+        await db.scalars(select(m.Variant).where(m.Variant.product_id == product.id))
+    ).all()
+    changed = False
+    if len(variants) == 1 and item.size != variants[0].size:
+        item.size = variants[0].size
+        changed = True
+    if len(product.temperatures) == 1 and item.temperature != product.temperatures[0]:
+        item.temperature = product.temperatures[0]
+        changed = True
+    if len(product.flavors) == 1 and item.flavor != product.flavors[0]:
+        item.flavor = product.flavors[0]
+        changed = True
+    if len(product.sugar_levels) == 1 and item.sugar != product.sugar_levels[0]:
+        item.sugar = product.sugar_levels[0]
+        changed = True
+    if changed:
+        item.version += 1
 
 
 async def execute(resource: str, action: str, db: AsyncSession, actor: m.User, id: str = "", body: Any = None, **kwargs: Any) -> Any:

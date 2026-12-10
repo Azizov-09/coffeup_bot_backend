@@ -114,11 +114,21 @@ async def price(db: AsyncSession, customer: m.User, data: s.Checkout) -> s.Quote
         category = await get(db, m.Category, product.category_id)
         available = await db.get(m.ProductAvailability, (item.product_id, branch.id))
         require(product.active and category.active and (available is None or available.available), "PRODUCT_UNAVAILABLE", "Mahsulot mavjud emas")
-        require(item.flavor in product.flavors, "INVALID_FLAVOR", "Ta’m mavjud emas")
-        require(item.temperature in product.temperatures and item.sugar in product.sugar_levels, "INVALID_COMBINATION", "Mahsulot tanlovlari noto‘g‘ri")
-        variant = await db.scalar(select(m.Variant).where(m.Variant.product_id == product.id, m.Variant.size == item.size))
+        flavor = product.flavors[0] if len(product.flavors) == 1 else item.flavor
+        temperature = product.temperatures[0] if len(product.temperatures) == 1 else item.temperature
+        sugar = product.sugar_levels[0] if len(product.sugar_levels) == 1 else item.sugar
+        require(flavor in product.flavors, "INVALID_FLAVOR", "Ta’m mavjud emas")
+        require(temperature in product.temperatures and sugar in product.sugar_levels, "INVALID_COMBINATION", "Mahsulot tanlovlari noto‘g‘ri")
+        variants = (
+            await db.scalars(select(m.Variant).where(m.Variant.product_id == product.id))
+        ).all()
+        require(bool(variants), "UNPRICED_PRODUCT", "Narx hali tasdiqlanmagan")
+        variant = next((variant for variant in variants if variant.size == item.size), None)
+        if variant is None and len(variants) == 1:
+            variant = variants[0]
         require(variant is not None, "INVALID_SIZE", "Hajm mavjud emas")
         assert variant is not None
+        require(variant.price > 0, "UNPRICED_PRODUCT", "Narx hali tasdiqlanmagan")
         options = []
         unit_price = variant.price
         for option_id in item.option_ids:
@@ -126,7 +136,7 @@ async def price(db: AsyncSession, customer: m.User, data: s.Checkout) -> s.Quote
             require(option.active and (not option.product_ids or product.id in option.product_ids), "INVALID_OPTION", "Qo‘shimcha mavjud emas")
             unit_price += option.price
             options.append({"id": option.id, "name": option.name, "kind": option.kind, "price": option.price})
-        snapshot = {"flavor": item.flavor, "name": product.name, "size": item.size, "temperature": item.temperature, "sugar": item.sugar, "options": options}
+        snapshot = {"flavor": flavor, "name": product.name, "size": variant.size, "temperature": temperature, "sugar": sugar, "options": options}
         lines.append(s.PricedItem(product_id=product.id, quantity=item.quantity, unit_price=unit_price, **snapshot))
         subtotal += unit_price * item.quantity
     require(subtotal >= branch.minimum_order, "MINIMUM_ORDER", "Minimal buyurtma summasiga yetmadi")
