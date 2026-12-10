@@ -11,7 +11,14 @@ from typing import Any
 from aiogram import Bot, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, FSInputFile, Message
+from aiogram.types import (
+    CallbackQuery,
+    CopyTextButton,
+    FSInputFile,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
 from fastapi import UploadFile
 from pydantic import ValidationError
 from sqlalchemy import delete, select
@@ -529,19 +536,24 @@ async def payment_choices(message: Message, state: FSMContext) -> None:
         settings_rows = (
             await db.scalars(
                 select(m.PaymentSetting).where(
-                    m.PaymentSetting.active.is_(True), m.PaymentSetting.method != "CASH"
+                    m.PaymentSetting.active.is_(True),
+                    m.PaymentSetting.method == "CARD_TRANSFER",
                 )
             )
         ).all()
     settings_rows = [
         setting
         for setting in settings_rows
-        if (setting.method == "CARD_TRANSFER" and bool(setting.card_number))
-        or (setting.method == "QR_TRANSFER" and bool(setting.qr_path))
+        if bool(setting.card_number) and bool(setting.recipient.strip())
     ]
-    rows = [[("Naqd pul", "pay:CASH")]]
+    rows = [[("💵 Naqd pul", "pay:CASH")]]
     rows += [
-        [("Kartaga o‘tkazma" if p.method == "CARD_TRANSFER" else "QR o‘tkazma", "pay:" + p.method)]
+        [
+            (
+                "💳 Onlayn to‘lov",
+                "pay:CARD_TRANSFER",
+            )
+        ]
         for p in settings_rows
     ]
     rows.append([("⬅️ Orqaga", "checkout")])
@@ -549,6 +561,47 @@ async def payment_choices(message: Message, state: FSMContext) -> None:
     await message.answer(
         "To‘lov usulini tanlang. O‘tkazmalarni operator qo‘lda tekshiradi.",
         reply_markup=inline(rows),
+    )
+
+
+async def send_card_payment_instructions(
+    message: Message,
+    destination: dict[str, Any],
+    amount: int,
+) -> None:
+    card_number = str(destination.get("card_number", ""))
+    recipient = str(destination.get("recipient", "")).strip()
+    require(
+        len(card_number) == 16
+        and card_number.isascii()
+        and card_number.isdigit()
+        and bool(recipient),
+        "PAYMENT_UNAVAILABLE",
+        "Onlayn to‘lov rekvizitlari sozlanmagan. Operator bilan bog‘laning",
+        409,
+    )
+    formatted_card = " ".join(card_number[index : index + 4] for index in range(0, 16, 4))
+    markup = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="📋 Karta raqamini nusxalash",
+                    copy_text=CopyTextButton(text=card_number),
+                )
+            ],
+            [InlineKeyboardButton(text="⬅️ Orqaga", callback_data="orderpage:0")],
+        ]
+    )
+    await message.answer(
+        "💳 <b>ONLAYN TO‘LOV</b>\n\n"
+        "Quyidagi karta raqamiga buyurtma summasini o‘tkazing.\n\n"
+        f"💳 Karta: <code>{escape(formatted_card)}</code>\n\n"
+        f"👤 Karta egasi: {escape(recipient)}\n\n"
+        f"💰 To‘lov summasi: {money(amount)}\n\n"
+        "📸 To‘lovni amalga oshirganingizdan so‘ng chekni rasm yoki fayl ko‘rinishida yuboring.\n\n"
+        "⚠️ To‘lovingiz admin tomonidan tekshiriladi.",
+        parse_mode="HTML",
+        reply_markup=markup,
     )
 
 
@@ -669,10 +722,6 @@ async def on_message(message: Message, state: FSMContext, bot: Bot) -> None:
                     db, user, data["payment_id"], UploadFile(buf, filename="telegram-upload")
                 )
             await state.set_state(None)
-            await message.answer(
-                "Chek operator tekshiruviga yuborildi. To‘lov hali tasdiqlanmadi.",
-                reply_markup=MENU,
-            )
         elif current == "address" and (message.location or text):
             if message.location:
                 address = s.AddressIn(
@@ -1416,6 +1465,9 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                         payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == oid))
                         assert payment is not None
                         pid, transfer = payment.id, payment.method != "CASH"
+                        payment_method = payment.method
+                        payment_amount = payment.amount
+                        payment_destination = dict(payment.destination_snapshot)
                         phone = await contact_phone(db)
                         order_items = (
                             await db.scalars(
@@ -1456,16 +1508,24 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                         parse_mode="HTML",
                         reply_markup=MENU,
                     )
-                    await answer_with_contact(
-                        message,
-                        "",
-                        phone,
-                        reply_markup=inline(
-                            [[("To‘lov va chek", "receipt:" + pid)]]
-                            if transfer
-                            else [[("Buyurtmalarim", "orderpage:0")]]
-                        ),
-                    )
+                    if payment_method == "CARD_TRANSFER":
+                        await state.update_data(payment_id=pid)
+                        await state.set_state("receipt")
+                        await answer_with_contact(message, "", phone)
+                        await send_card_payment_instructions(
+                            message, payment_destination, payment_amount
+                        )
+                    else:
+                        await answer_with_contact(
+                            message,
+                            "",
+                            phone,
+                            reply_markup=inline(
+                                [[("To‘lov va chek", "receipt:" + pid)]]
+                                if transfer
+                                else [[("Buyurtmalarim", "orderpage:0")]]
+                            ),
+                        )
                 except DomainError as exc:
                     if exc.code != "PRICE_CHANGED":
                         raise
@@ -1503,7 +1563,11 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                     phone = await contact_phone(db)
                 await state.update_data(payment_id=value)
                 await state.set_state("receipt")
-                await answer_with_contact(message, text, phone)
+                if payment.method == "CARD_TRANSFER":
+                    await answer_with_contact(message, "", phone)
+                    await send_card_payment_instructions(message, destination, payment.amount)
+                else:
+                    await answer_with_contact(message, text, phone)
                 if qr:
                     qr_file = files.try_resolve(qr)
                     if qr_file is None:

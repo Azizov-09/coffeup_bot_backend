@@ -1,9 +1,12 @@
 import asyncio
 import io
+from unittest.mock import AsyncMock
 
+from aiogram import Bot
 from PIL import Image
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
+from app.bot.worker import deliver_one
 from app.core.errors import DomainError
 from app.db import models as m
 from app.modules import orders
@@ -49,7 +52,11 @@ async def test_new_order_outbox_targets_staff_and_includes_persisted_payment(cli
     async with factory.begin() as db:
         card = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == "CARD_TRANSFER"))
         qr = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == "QR_TRANSFER"))
-        card.active, card.card_number = True, "8600000000000000"
+        card.active, card.recipient, card.card_number = (
+            True,
+            "Synthetic payment recipient",
+            "8600000000000000",
+        )
         qr.active, qr.qr_path = True, "qr-test.png"
 
     await login(client, "customer")
@@ -74,6 +81,97 @@ async def test_new_order_outbox_targets_staff_and_includes_persisted_payment(cli
             assert all(method in notification.text for notification in notifications)
             assert all("UNPAID" in notification.text for notification in notifications)
             assert len({notification.event_key for notification in notifications}) == len(notifications)
+
+
+async def test_customer_receipt_and_payment_status_notifications(client, seed, factory):
+    async with factory.begin() as db:
+        card = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == "CARD_TRANSFER"))
+        card.active, card.recipient, card.card_number = (
+            True,
+            "Synthetic payment recipient",
+            "8600000000000000",
+        )
+        customer = await db.get(m.User, seed["customer"])
+        customer.telegram_id = 789001
+
+    await login(client, "customer")
+    order = await create_order(client, seed, "CARD_TRANSFER", key="customer-payment-notice")
+
+    def receipt_bytes(color: str) -> bytes:
+        image = io.BytesIO()
+        Image.new("RGB", (30, 30), color).save(image, "PNG")
+        return image.getvalue()
+
+    async def upload_receipt(color: str):
+        return await client.post(
+            f"/api/v1/payments/{order['payment_id']}/receipts",
+            files={"file": ("receipt.png", receipt_bytes(color), "image/png")},
+        )
+
+    async def deliver_to_customer(bot):
+        async with factory.begin() as db:
+            await db.execute(
+                update(m.Notification)
+                .where(
+                    m.Notification.order_id == order["id"],
+                    m.Notification.user_id != seed["customer"],
+                )
+                .values(sent_at=m.now())
+            )
+        assert await deliver_one(bot, factory)
+
+    first_receipt = await upload_receipt("white")
+    assert first_receipt.status_code == 200
+    bot = AsyncMock(spec=Bot)
+    await deliver_to_customer(bot)
+    assert "Chekingiz qabul qilindi" in bot.send_message.call_args.args[1]
+    assert "Yangi buyurtma" not in bot.send_message.call_args.args[1]
+
+    await login(client, "operator")
+    payment = (await client.get(f"/api/v1/payments/{order['payment_id']}")).json()
+    unauthorized = await client.post(
+        f"/api/v1/payments/{order['payment_id']}/reject",
+        json={
+            "version": payment["version"],
+            "amount": payment["amount"],
+            "reason": "Synthetic manual review rejection",
+        },
+        headers={"Idempotency-Key": "customer-payment-reject"},
+    )
+    assert unauthorized.status_code == 403
+    await login(client, "admin")
+    rejected = await client.post(
+        f"/api/v1/payments/{order['payment_id']}/reject",
+        json={
+            "version": payment["version"],
+            "amount": payment["amount"],
+            "reason": "Synthetic manual review rejection",
+        },
+        headers={"Idempotency-Key": "customer-payment-reject"},
+    )
+    assert rejected.status_code == 200, rejected.text
+    await deliver_to_customer(bot)
+    rejected_call = bot.send_message.call_args
+    assert "TO‘LOVINGIZ TASDIQLANMADI" in rejected_call.args[1]
+    retry_button = rejected_call.kwargs["reply_markup"].inline_keyboard[0][0]
+    assert retry_button.callback_data == "receipt:" + order["payment_id"]
+
+    await login(client, "customer")
+    second_receipt = await upload_receipt("gray")
+    assert second_receipt.status_code == 200
+    await deliver_to_customer(bot)
+    assert "Chekingiz qabul qilindi" in bot.send_message.call_args.args[1]
+
+    await login(client, "admin")
+    payment = (await client.get(f"/api/v1/payments/{order['payment_id']}")).json()
+    approved = await client.post(
+        f"/api/v1/payments/{order['payment_id']}/approve",
+        json={"version": payment["version"], "amount": payment["amount"]},
+        headers={"Idempotency-Key": "customer-payment-approve"},
+    )
+    assert approved.status_code == 200, approved.text
+    await deliver_to_customer(bot)
+    assert "TO‘LOVINGIZ TASDIQLANDI!" in bot.send_message.call_args.args[1]
 
 
 async def test_delivery_zone_boundary_outside_and_invalid_config(seed, factory):
@@ -154,13 +252,17 @@ async def test_transfer_receipt_reject_resubmit_concurrent_approval(client, seed
     assert (await client.get(f"/api/v1/receipts/{rid}/file")).status_code == 403
     await login(client, "operator")
     payment = (await client.get(f"/api/v1/payments/{pid}")).json()
+    unauthorized = await client.post(f"/api/v1/payments/{pid}/reject", json={"version": payment["version"], "amount": 35000, "reason": "Funds not received"}, headers={"Idempotency-Key": "reject-payment-01"})
+    assert unauthorized.status_code == 403
+    await login(client, "admin")
+    payment = (await client.get(f"/api/v1/payments/{pid}")).json()
     rejected = await client.post(f"/api/v1/payments/{pid}/reject", json={"version": payment["version"], "amount": 35000, "reason": "Funds not received"}, headers={"Idempotency-Key": "reject-payment-01"})
     assert rejected.status_code == 200, rejected.text
     await login(client, "customer")
     assert (await client.post(f"/api/v1/payments/{pid}/receipts", files={"file": ("receipt.png", image, "image/png")})).status_code == 409
     uploaded = await client.post(f"/api/v1/payments/{pid}/receipts", files={"file": ("receipt.png", receipt("gray"), "image/png")})
     assert uploaded.status_code == 200, uploaded.text
-    await login(client, "operator")
+    await login(client, "admin")
     payment = (await client.get(f"/api/v1/payments/{pid}")).json()
     data = {"version": payment["version"], "amount": 35000}
     async def approve():

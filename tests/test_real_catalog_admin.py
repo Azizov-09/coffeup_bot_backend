@@ -53,7 +53,12 @@ def test_long_admin_html_is_complete_and_balanced():
 async def test_fee_once_for_all_payments_and_quantities(client, seed, factory, fulfillment, method):
     async with factory.begin() as db:
         setting = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == method))
-        setting.active, setting.card_number, setting.qr_path = True, "8600000000000000", "test-qr.png"
+        setting.active, setting.recipient, setting.card_number, setting.qr_path = (
+            True,
+            "Synthetic payment recipient",
+            "8600000000000000",
+            "test-qr.png",
+        )
         branch = await db.get(m.Branch, seed['branch'])
         branch.delivery_fee = 99999  # Legacy branch fees must never reach customer totals.
     await login(client, 'customer')
@@ -336,9 +341,21 @@ async def test_admin_actual_receipt_location_and_payment_confirmation(client, se
         token = await telegram_admin.issue(db, 'admin')
         await telegram_admin.redeem(db, token, msg.from_user.id)
         setting = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == 'CARD_TRANSFER'))
-        setting.active, setting.card_number = True, '8600000000000000'
+        setting.active, setting.recipient, setting.card_number = (
+            True,
+            "Synthetic payment recipient",
+            "8600000000000000",
+        )
     await login(client, 'customer')
     order = await create_order(client, seed, method='CARD_TRANSFER', fulfillment='DELIVERY')
+    async with factory.begin() as db:
+        payment = await db.get(m.Payment, order['payment_id'])
+        actor = await db.get(m.User, seed['admin'])
+        assert payment is not None and actor is not None
+        payment.status = 'PENDING_VERIFICATION'
+        _, rows = await bot_admin.payment_card(db, actor, payment.id)
+        assert not any(value.startswith(('approve:', 'reject:')) for row in rows for _, value in row)
+        payment.status = 'UNPAID'
     buffer = io.BytesIO()
     if receipt_type == 'pdf':
         writer = PdfWriter()
@@ -348,6 +365,18 @@ async def test_admin_actual_receipt_location_and_payment_confirmation(client, se
         Image.new('RGB', (30, 30), 'white').save(buffer, 'PNG')
     response = await client.post(f"/api/v1/payments/{order['payment_id']}/receipts", files={'file': ('synthetic-receipt', buffer.getvalue(), 'application/octet-stream')})
     assert response.status_code == 200, response.text
+    async with factory() as db:
+        actor = await db.get(m.User, seed["admin"])
+        _, rows = await bot_admin.order_card(db, actor, order["id"], new_order=True)
+        markup = bot_admin.keyboard(rows)
+        callbacks = {
+            button.callback_data: button.style
+            for row in markup.inline_keyboard
+            for button in row
+            if button.callback_data
+        }
+        assert callbacks[f"a:approve:{order['payment_id']}:2"] == "success"
+        assert callbacks[f"a:reject:{order['payment_id']}:2"] == "danger"
     async def click(data):
         query = MagicMock(spec=CallbackQuery)
         query.message, query.from_user, query.data, query.id = msg, msg.from_user, 'a:'+data, 'offline-payment'
@@ -373,7 +402,11 @@ async def test_notification_outbox_deduplication_location_and_receipt_delivery(c
     async with factory.begin() as db:
         (await db.get(m.User, seed['admin'])).telegram_id = 777000111
         setting = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == 'CARD_TRANSFER'))
-        setting.active, setting.card_number = True, '8600000000000000'
+        setting.active, setting.recipient, setting.card_number = (
+            True,
+            "Synthetic payment recipient",
+            "8600000000000000",
+        )
     await login(client, 'customer')
     order = await create_order(client, seed, method='CARD_TRANSFER', fulfillment='DELIVERY')
     async with factory.begin() as db:
@@ -410,6 +443,13 @@ async def test_notification_outbox_deduplication_location_and_receipt_delivery(c
     assert await deliver_one(bot, factory)
     assert bot.send_photo.call_args.args[0] == 777000111
     assert '35 000' in bot.send_photo.call_args.kwargs['caption']
+    approval_buttons = {
+        button.callback_data
+        for row in bot.edit_message_text.call_args.kwargs["reply_markup"].inline_keyboard
+        for button in row
+    }
+    assert f"a:approve:{order['payment_id']}:2" in approval_buttons
+    assert f"a:reject:{order['payment_id']}:2" in approval_buttons
     async with factory() as db:
         receipt_job = await db.scalar(select(m.Notification).where(m.Notification.receipt_id == upload_res.json()['id'], m.Notification.user_id == seed['admin']))
         assert receipt_job.telegram_receipt_message_id == 503

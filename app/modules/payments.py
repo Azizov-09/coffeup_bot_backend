@@ -59,6 +59,8 @@ async def reverse_rewards(db: AsyncSession, order: m.Order) -> None:
 
 
 async def act(db: AsyncSession, actor: m.User, identity: str, action: str, data: s.PaymentAction, key: str) -> dict[str, Any]:
+    if action in {"approve", "reject"}:
+        require(actor.role == "ADMIN", "FORBIDDEN", "Faqat admin to‘lovni tasdiqlashi yoki rad etishi mumkin", 403)
     await orders.finance_lock(db)
     payment = await get(db, m.Payment, identity, True)
     order = await access(db, actor, payment)

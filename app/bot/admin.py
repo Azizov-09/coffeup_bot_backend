@@ -150,6 +150,18 @@ async def order_card(db, actor, identity, *, new_order=False):
         receipt = await db.scalar(select(m.Receipt).where(m.Receipt.payment_id == payment.id).order_by(m.Receipt.created_at.desc()).limit(1))
         if receipt:
             rows.append([("🧾 Chekni ko‘rish", "receipt:"+receipt.id)])
+        if (
+            receipt
+            and receipt.status == "PENDING_VERIFICATION"
+            and payment.status == "PENDING_VERIFICATION"
+            and order.status not in {"CANCELLED", "COMPLETED"}
+        ):
+            rows.append(
+                [
+                    ("🟢 To‘landi", f"approve:{payment.id}:{payment.version}"),
+                    ("🔴 To‘lanmadi", f"reject:{payment.id}:{payment.version}"),
+                ]
+            )
     actions = {"ACCEPTED": ("Qabul qilish", "accept"), "PREPARING": ("Tayyorlash", "start-preparation"), "READY": ("Tayyor", "mark-ready"), "DELIVERING": ("Yetkazish", "dispatch"), "COMPLETED": ("Yakunlash", "complete"), "CANCELLED": ("Bekor qilish", "cancel")}
     for target in sorted(orders.TRANSITIONS[order.status]):
         if target == "PREPARING" and payment and payment.method != "CASH" and payment.status != "PAID":
@@ -191,8 +203,13 @@ async def payment_card(db, actor, identity):
         for warning in ocr.get("warnings", []):
             text += "\n" + warnings.get(warning, "⚠️ " + escape(str(warning)))
         rows.append([("🧾 Chekni ochish", "receipt:"+receipt.id)])
-    if payment.status == "PENDING_VERIFICATION" and order.status not in {"CANCELLED", "COMPLETED"}:
-        rows.append([("✅ Tasdiqlash", f"approve:{payment.id}:{payment.version}"), ("❌ Rad etish", f"reject:{payment.id}:{payment.version}")])
+    if (
+        receipt
+        and receipt.status == "PENDING_VERIFICATION"
+        and payment.status == "PENDING_VERIFICATION"
+        and order.status not in {"CANCELLED", "COMPLETED"}
+    ):
+        rows.append([("🟢 To‘landi", f"approve:{payment.id}:{payment.version}"), ("🔴 To‘lanmadi", f"reject:{payment.id}:{payment.version}")])
     if payment.method == "CASH" and payment.status == "UNPAID" and order.status not in {"CANCELLED", "COMPLETED"}:
         rows.append([("✅ Naqd olindi", f"confirm-cash:{payment.id}:{payment.version}")])
     rows += [[("📦 Buyurtma", "order:"+order.id)]] + HOME

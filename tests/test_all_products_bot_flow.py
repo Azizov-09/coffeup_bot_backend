@@ -601,7 +601,10 @@ async def test_cart_persistence_distinct_configs_restart_checkout_and_admin_noti
 
     _reset_mocks(msg)
     await _callback(msg, restarted_state, bot, "confirm")
-    assert "BUYURTMANGIZ QABUL QILINDI!" in msg.answer.call_args_list[-2].args[0]
+    assert any(
+        "BUYURTMANGIZ QABUL QILINDI!" in call.args[0]
+        for call in msg.answer.call_args_list
+    )
 
     # Admin notification card renders every line item config, unit price, and GPS coordinates;
     # later price edit never mutates historical order snapshot.

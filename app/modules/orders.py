@@ -228,7 +228,14 @@ async def checkout(db: AsyncSession, actor: m.User, data: s.Checkout, key: str) 
         setting = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == data.payment_method, m.PaymentSetting.active.is_(True)))
         require(setting is not None, "PAYMENT_UNAVAILABLE", "To‘lov usuli sozlanmagan", 409)
         assert setting is not None
-        require(bool(setting.card_number) if data.payment_method == "CARD_TRANSFER" else bool(setting.qr_path), "PAYMENT_UNAVAILABLE", "To‘lov rekvizitlari mavjud emas", 409)
+        require(
+            bool(setting.card_number and setting.recipient.strip())
+            if data.payment_method == "CARD_TRANSFER"
+            else bool(setting.qr_path),
+            "PAYMENT_UNAVAILABLE",
+            "To‘lov rekvizitlari mavjud emas",
+            409,
+        )
         destination = {"recipient": setting.recipient, "card_number": setting.card_number, "qr_path": setting.qr_path}
     order = m.Order(number="CU-" + m.uid().replace("-", "")[:20].upper(), customer_id=customer.id, branch_id=data.branch_id, fulfillment=data.fulfillment, address_snapshot=data.address.model_dump() if data.address and data.fulfillment == "DELIVERY" else None, subtotal=quoted.subtotal, order_surcharge=quoted.order_surcharge, delivery_fee=quoted.delivery_fee, discount=quoted.discount, bonus_spent=quoted.bonus_spent, total=quoted.total, notes=data.notes, idempotency_key=key, request_hash=hashed)
     db.add(order)

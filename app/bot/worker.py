@@ -8,7 +8,7 @@ from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, Teleg
 from aiogram.types import FSInputFile
 from sqlalchemy import select
 
-from app.bot.ui import html_pages, money, send_styled
+from app.bot.ui import MENU, html_pages, inline, money, send_styled
 from app.core.errors import DomainError
 from app.db import models as m
 from app.db.session import SessionFactory
@@ -85,7 +85,44 @@ async def deliver_one(bot: Bot, factory=SessionFactory) -> bool:
                             delivered = await send(user.telegram_id, FSInputFile(files.resolve(receipt.path)), caption=f"🧾 {order.number} · {money(payment.amount)}")
                             job.telegram_receipt_message_id = delivered.message_id
                 else:
-                    await bot.send_message(user.telegram_id, job.text)
+                    event = job.event or ""
+                    if user.role == "CUSTOMER" and event == "RECEIPT":
+                        await bot.send_message(
+                            user.telegram_id,
+                            "✅ Chekingiz qabul qilindi!\n\n"
+                            "⏳ To‘lovingiz admin tomonidan tekshirilmoqda. "
+                            "Tasdiqlangandan so‘ng sizga xabar beramiz.",
+                            reply_markup=MENU,
+                        )
+                    elif user.role == "CUSTOMER" and event in {
+                        "PAYMENT_PAID",
+                        "PAYMENT_REJECTED",
+                    }:
+                        payment = await db.scalar(
+                            select(m.Payment).where(m.Payment.order_id == order.id)
+                        )
+                        if event == "PAYMENT_PAID":
+                            await bot.send_message(
+                                user.telegram_id,
+                                "✅ <b>TO‘LOVINGIZ TASDIQLANDI!</b>\n\n"
+                                "Buyurtmangiz qabul qilindi va tayyorlash jarayoniga o‘tkaziladi.",
+                                parse_mode="HTML",
+                                reply_markup=MENU,
+                            )
+                        elif payment is not None:
+                            await bot.send_message(
+                                user.telegram_id,
+                                "❌ <b>TO‘LOVINGIZ TASDIQLANMADI</b>\n\n"
+                                "Iltimos, to‘lovni tekshiring va to‘g‘ri chekni qayta yuboring.",
+                                parse_mode="HTML",
+                                reply_markup=inline(
+                                    [[("📸 Chekni qayta yuborish", "receipt:" + payment.id)]]
+                                ),
+                            )
+                        else:
+                            raise RuntimeError("Order payment missing during customer notification")
+                    else:
+                        await bot.send_message(user.telegram_id, job.text)
             else:
                 await bot.send_message(user.telegram_id, job.text)
             job.sent_at = m.now()

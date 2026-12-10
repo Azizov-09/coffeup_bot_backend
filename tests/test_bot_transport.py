@@ -151,7 +151,13 @@ async def test_offline_bot_receipt_upload_uses_shared_payment_service(seed, fact
     state, bot, msg = context(), AsyncMock(spec=Bot), message()
     await callback(msg, state, bot, "receipt:"+pid)
     assert await state.get_state() == "receipt"
-    assert_clickable_phone(msg.answer.call_args)
+    instruction_call = msg.answer.call_args
+    assert "ONLAYN TO‘LOV" in instruction_call.args[0]
+    assert "35 000 so‘m" in instruction_call.args[0]
+    assert "Synthetic test" in instruction_call.args[0]
+    copy_button = instruction_call.kwargs["reply_markup"].inline_keyboard[0][0]
+    assert copy_button.copy_text.text == "0000000000000000"
+    assert_clickable_phone(msg.answer.call_args_list[-2])
     image = io.BytesIO()
     Image.new("RGB", (30, 30), "green").save(image, "PNG")
     payload_bytes = image.getvalue()
@@ -163,6 +169,33 @@ async def test_offline_bot_receipt_upload_uses_shared_payment_service(seed, fact
     async with factory() as db:
         assert (await db.get(m.Payment, pid)).status == "PENDING_VERIFICATION"
         assert await db.scalar(select(func.count()).select_from(m.Receipt).where(m.Receipt.payment_id == pid)) == 1
+        assert await db.scalar(
+            select(func.count()).select_from(m.Notification).where(
+                m.Notification.order_id == order.id,
+                m.Notification.user_id == user.id,
+                m.Notification.event == "RECEIPT",
+            )
+        ) == 1
+
+
+async def test_payment_choices_show_cash_and_configured_online_only(seed, factory, monkeypatch):
+    monkeypatch.setattr(handlers, "SessionFactory", factory)
+    async with factory.begin() as db:
+        card = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == "CARD_TRANSFER"))
+        qr = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == "QR_TRANSFER"))
+        card.active, card.recipient, card.card_number = True, "Synthetic owner", "8600000000000000"
+        qr.active, qr.qr_path = True, "synthetic-qr.png"
+
+    state, msg = context(), message()
+    await handlers.payment_choices(msg, state)
+    callbacks = [
+        button.callback_data
+        for row in msg.answer.call_args.kwargs["reply_markup"].inline_keyboard
+        for button in row
+    ]
+    assert callbacks.count("pay:CASH") == 1
+    assert callbacks.count("pay:CARD_TRANSFER") == 1
+    assert not any(callback == "pay:QR_TRANSFER" for callback in callbacks)
 
 
 async def test_bot_direct_menu_order_emojis_navigation_and_all_products(seed, factory, tmp_path, monkeypatch):
