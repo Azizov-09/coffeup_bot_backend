@@ -164,9 +164,9 @@ def notification_event(message: str) -> str:
 async def notify(db: AsyncSession, order: m.Order, message: str, *, receipt_id: str | None = None) -> None:
     if db.info.get("suppress_notifications"):
         return
-    targets = {order.customer_id}
-    targets.update((await db.scalars(select(m.User.id).where(m.User.active.is_(True), ((m.User.role == "ADMIN") | (m.User.role.in_(["OPERATOR", "BARISTA"]) & m.User.id.in_(select(m.Assignment.user_id).where(m.Assignment.branch_id == order.branch_id))))))).all())
     event = notification_event(message)
+    targets = set() if event == "NEW" else {order.customer_id}
+    targets.update((await db.scalars(select(m.User.id).where(m.User.active.is_(True), ((m.User.role == "ADMIN") | (m.User.role.in_(["OPERATOR", "BARISTA"]) & m.User.id.in_(select(m.Assignment.user_id).where(m.Assignment.branch_id == order.branch_id))))))).all())
     payment = await db.scalar(select(m.Payment).where(m.Payment.order_id == order.id))
     occurrence = receipt_id or str(payment.version if event.startswith("PAYMENT_") and payment else order.version)
     recipients = (await db.scalars(select(m.User).where(m.User.id.in_(targets)))).all()
@@ -252,6 +252,7 @@ async def checkout(db: AsyncSession, actor: m.User, data: s.Checkout, key: str) 
         await db.execute(delete(m.CartItem).where(m.CartItem.cart_id == cart.id))
         cart.version += 1
     audit(db, actor, "ORDER_CREATED", order)
+    await db.flush()
     await notify(db, order, "NEW")
     await db.flush()
     return order

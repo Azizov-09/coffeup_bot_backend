@@ -45,6 +45,37 @@ async def test_cash_delivery_lifecycle_and_branch_privacy(client, seed):
     assert (await client.get("/api/v1/auth/me")).json()["bonus_balance"] == 1050
 
 
+async def test_new_order_outbox_targets_staff_and_includes_persisted_payment(client, seed, factory):
+    async with factory.begin() as db:
+        card = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == "CARD_TRANSFER"))
+        qr = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == "QR_TRANSFER"))
+        card.active, card.card_number = True, "8600000000000000"
+        qr.active, qr.qr_path = True, "qr-test.png"
+
+    await login(client, "customer")
+    for method in ("CASH", "CARD_TRANSFER", "QR_TRANSFER"):
+        order = await create_order(client, seed, method, key=f"notify-{method.lower()}")
+        async with factory() as db:
+            notifications = (
+                await db.scalars(
+                    select(m.Notification).where(
+                        m.Notification.order_id == order["id"],
+                        m.Notification.event == "NEW",
+                    )
+                )
+            ).all()
+            recipients = [
+                await db.get(m.User, notification.user_id)
+                for notification in notifications
+            ]
+            assert recipients
+            assert all(user.role in {"ADMIN", "OPERATOR", "BARISTA"} for user in recipients)
+            assert {user.role for user in recipients} >= {"ADMIN", "OPERATOR", "BARISTA"}
+            assert all(method in notification.text for notification in notifications)
+            assert all("UNPAID" in notification.text for notification in notifications)
+            assert len({notification.event_key for notification in notifications}) == len(notifications)
+
+
 async def test_delivery_zone_boundary_outside_and_invalid_config(seed, factory):
     async with factory() as db:
         branch = await db.get(m.Branch, seed["branch"])

@@ -1449,10 +1449,16 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                             + "\n📋 Holati: Operator tasdiqlashi kutilmoqda"
                             + "\n\n🤎 COFFEEUP'ni tanlaganingiz uchun rahmat!"
                         )
-                    await state.update_data(promo_code=None, bonus_spend=0)
+                    await state.clear()
+                    await safe_clear_markup(message)
+                    await message.answer(
+                        success_text,
+                        parse_mode="HTML",
+                        reply_markup=MENU,
+                    )
                     await answer_with_contact(
                         message,
-                        success_text,
+                        "",
                         phone,
                         reply_markup=inline(
                             [[("To‘lov va chek", "receipt:" + pid)]]

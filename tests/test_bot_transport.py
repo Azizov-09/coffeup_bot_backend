@@ -86,16 +86,22 @@ async def test_offline_bot_registration_contact_catalog_cart_checkout_tracking(s
     assert not any(cb and cb.startswith("category:") for cb in direct_callbacks)
     await callback(msg, state, bot, "product:" + seed["product"])
     assert "Changed admin catalog" in msg.answer.call_args.args[0]
-    for data in ("temp:HOT", "sugar:0", "add", "checkout", "fulfill:PICKUP", "pay:CASH", "confirm", "confirm", "orderpage:0"):
+    for data in ("temp:HOT", "sugar:0", "add", "checkout", "fulfill:PICKUP", "pay:CASH", "confirm", "orderpage:0"):
         await callback(msg, state, bot, data)
         if data in {"confirm", "orderpage:0"}:
             assert_clickable_phone(msg.answer.call_args)
+        if data == "confirm":
+            success = msg.answer.call_args_list[-2]
+            assert success.kwargs["parse_mode"] == "HTML"
+            assert success.kwargs["reply_markup"] == MENU
+            assert await state.get_state() is None
+            assert await state.get_data() == {}
     async with factory() as db:
         user = await db.scalar(select(m.User).where(m.User.telegram_id == msg.from_user.id))
         assert user.phone == "+998000000001"
         assert await db.scalar(select(func.count()).select_from(m.Order).where(m.Order.customer_id == user.id)) == 1
         assert await db.scalar(select(func.count()).select_from(m.CartItem)) == 0
-    assert "NEW" in msg.answer.call_args.args[0]
+    assert any("NEW" in call.args[0] for call in msg.answer.call_args_list)
 
 
 async def test_offline_bot_gps_manual_address_and_cancel_navigation(seed, factory, monkeypatch):
@@ -441,7 +447,7 @@ async def test_bot_product_detail_fallback_logs_and_orders_on_missing_or_rejecte
     # Ordering must proceed end-to-end despite missing media.
     for step in ("temp:HOT", "flavor:0", "size:S", "sugar:0", "add", "checkout", "fulfill:PICKUP", "pay:CASH", "confirm"):
         await callback(msg, state, bot, step)
-    assert "BUYURTMANGIZ QABUL QILINDI!" in msg.answer.call_args.args[0]
+    assert "BUYURTMANGIZ QABUL QILINDI!" in msg.answer.call_args_list[-2].args[0]
 
     # Telegram Bot API error during sendPhoto must log and fall back to text without breaking ordering.
     caplog.clear()

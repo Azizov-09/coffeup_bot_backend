@@ -147,6 +147,12 @@ async def test_admin_link_is_hashed_single_use_expires_and_revokes(seed, factory
         actor = await telegram_admin.redeem(db, token, 12345678)
         assert actor.id == seed['admin']
         assert (await telegram_admin.principal(db, 12345678)).role == 'ADMIN'
+        original_telegram_id = actor.telegram_id
+        replacement_token = await telegram_admin.issue(db, 'admin')
+        with pytest.raises(DomainError) as already_linked:
+            await telegram_admin.redeem(db, replacement_token, 87654321)
+        assert already_linked.value.code == 'ALREADY_LINKED'
+        assert actor.telegram_id == original_telegram_id
     async with factory.begin() as db:
         with pytest.raises(DomainError):
             await telegram_admin.redeem(db, token, 87654321)
