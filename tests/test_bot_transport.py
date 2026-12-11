@@ -193,8 +193,14 @@ async def test_payment_choices_show_cash_and_configured_online_only(seed, factor
         for row in msg.answer.call_args.kwargs["reply_markup"].inline_keyboard
         for button in row
     ]
+    labels = [
+        button.text
+        for row in msg.answer.call_args.kwargs["reply_markup"].inline_keyboard
+        for button in row
+    ]
     assert callbacks.count("pay:CASH") == 1
     assert callbacks.count("pay:CARD_TRANSFER") == 1
+    assert "💳 Onlayn to‘lov" in labels
     assert not any(callback == "pay:QR_TRANSFER" for callback in callbacks)
 
 

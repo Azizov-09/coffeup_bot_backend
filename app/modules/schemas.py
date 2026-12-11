@@ -355,7 +355,7 @@ class ReceiptOut(Record):
 
 
 class PaymentSettingPatch(Version):
-    recipient: str = Field(min_length=1, max_length=120)
+    recipient: str = Field(default="", max_length=120)
     card_number: str = Field(default="", pattern=r"^(\d{16}|)$")
     active: bool
 

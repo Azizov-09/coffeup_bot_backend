@@ -19606,8 +19606,8 @@
           "recipient": {
             "type": "string",
             "maxLength": 120,
-            "minLength": 1,
-            "title": "Recipient"
+            "title": "Recipient",
+            "default": ""
           },
           "card_number": {
             "type": "string",
@@ -19624,7 +19624,6 @@
         "type": "object",
         "required": [
           "version",
-          "recipient",
           "active"
         ],
         "title": "PaymentSettingPatch"

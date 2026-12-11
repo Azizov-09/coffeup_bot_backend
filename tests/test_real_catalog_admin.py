@@ -15,6 +15,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.bot import admin as bot_admin
+from app.bot import handlers
 from app.bot.ui import html_pages, send_styled
 from app.bot.worker import deliver_one
 from app.core.config import Settings, settings
@@ -25,6 +26,92 @@ from app.seeders import real
 from app.seeders.base import identity
 from tests.conftest import checkout_data, create_order, login
 from tests.test_bot_transport import context, message
+
+
+async def test_payment_settings_patch_method_specific_fields_and_persist(client, seed, factory, monkeypatch):
+    await login(client, "admin")
+    async with factory() as db:
+        settings_by_method = {
+            setting.method: (setting.id, setting.version)
+            for setting in (await db.scalars(select(m.PaymentSetting))).all()
+        }
+
+    cash_id, cash_version = settings_by_method["CASH"]
+    card_id, card_version = settings_by_method["CARD_TRANSFER"]
+    qr_id, qr_version = settings_by_method["QR_TRANSFER"]
+
+    invalid_card = await client.patch(
+        f"/api/v1/payment-settings/{card_id}",
+        json={"version": card_version, "active": True, "card_number": "8600000000000000"},
+    )
+    assert invalid_card.status_code == 400
+    assert invalid_card.json()["code"] == "CARD_RECIPIENT_REQUIRED"
+
+    cash = await client.patch(
+        f"/api/v1/payment-settings/{cash_id}",
+        json={"version": cash_version, "active": True},
+    )
+    assert cash.status_code == 200, cash.text
+    assert cash.json()["active"] is True
+    assert cash.json()["recipient"] == ""
+
+    card = await client.patch(
+        f"/api/v1/payment-settings/{card_id}",
+        json={
+            "version": card_version,
+            "active": True,
+            "recipient": "Test Card Recipient",
+            "card_number": "8600000000000000",
+        },
+    )
+    assert card.status_code == 200, card.text
+    assert card.json()["recipient"] == "Test Card Recipient"
+    assert card.json()["card_number"] == "8600000000000000"
+    disabled_card = await client.patch(
+        f"/api/v1/payment-settings/{card_id}",
+        json={"version": card.json()["version"], "active": False},
+    )
+    assert disabled_card.status_code == 200, disabled_card.text
+    reenabled_card = await client.patch(
+        f"/api/v1/payment-settings/{card_id}",
+        json={"version": disabled_card.json()["version"], "active": True},
+    )
+    assert reenabled_card.status_code == 200, reenabled_card.text
+    assert reenabled_card.json()["recipient"] == "Test Card Recipient"
+    assert reenabled_card.json()["card_number"] == "8600000000000000"
+
+    rejected_qr_activation = await client.patch(
+        f"/api/v1/payment-settings/{qr_id}",
+        json={"version": qr_version, "active": True},
+    )
+    assert rejected_qr_activation.status_code == 400
+    assert rejected_qr_activation.json()["code"] == "QR_REQUIRED"
+    qr = await client.patch(
+        f"/api/v1/payment-settings/{qr_id}",
+        json={"version": qr_version, "active": False},
+    )
+    assert qr.status_code == 200, qr.text
+    assert qr.json()["active"] is False
+
+    refreshed = await client.get("/api/v1/payment-settings")
+    assert refreshed.status_code == 200, refreshed.text
+    persisted = {setting["method"]: setting for setting in refreshed.json()}
+    assert persisted["CASH"]["active"] is True
+    assert persisted["CARD_TRANSFER"]["active"] is True
+    assert persisted["CARD_TRANSFER"]["recipient"] == "Test Card Recipient"
+    assert persisted["CARD_TRANSFER"]["card_number"] == "8600000000000000"
+    assert persisted["QR_TRANSFER"]["active"] is False
+    assert persisted["QR_TRANSFER"]["qr_url"] is None
+
+    monkeypatch.setattr(handlers, "SessionFactory", factory)
+    bot_message = message()
+    await handlers.payment_choices(bot_message, context())
+    labels = [
+        button.text
+        for row in bot_message.answer.call_args.kwargs["reply_markup"].inline_keyboard
+        for button in row
+    ]
+    assert "💳 Onlayn to‘lov" in labels
 
 
 async def test_admin_style_fallback_preserves_actions_and_unrelated_errors():

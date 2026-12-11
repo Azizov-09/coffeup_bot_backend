@@ -129,9 +129,44 @@ async def execute(resource: str, action: str, db: AsyncSession, actor: m.User,
             assert validated is not None
             entity.qr_path = files.store(validated[0], validated[2])[0]
         else:
-            if body.active:
-                require(entity.method == "CASH" or (entity.method == "CARD_TRANSFER" and bool(body.card_number)) or (entity.method == "QR_TRANSFER" and bool(entity.qr_path)), "DESTINATION_REQUIRED", "To‘lov manzilini sozlang")
-            for key, value in body.model_dump(exclude={"version"}).items():
+            if entity.method == "CARD_TRANSFER" and body.active:
+                card_number = (
+                    body.card_number
+                    if "card_number" in body.model_fields_set
+                    else entity.card_number
+                )
+                recipient = (
+                    body.recipient
+                    if "recipient" in body.model_fields_set
+                    else entity.recipient
+                )
+                require(
+                    len(card_number) == 16
+                    and card_number.isascii()
+                    and card_number.isdigit(),
+                    "CARD_NUMBER_REQUIRED",
+                    "Kartaga o‘tkazma uchun 16 xonali karta raqamini kiriting",
+                )
+                require(
+                    bool(recipient.strip()),
+                    "CARD_RECIPIENT_REQUIRED",
+                    "Kartaga o‘tkazma uchun qabul qiluvchi ism-familiyasini kiriting",
+                )
+            elif entity.method == "QR_TRANSFER" and body.active:
+                require(
+                    bool(entity.qr_path),
+                    "QR_REQUIRED",
+                    "QR orqali o‘tkazmani yoqishdan oldin QR rasmini yuklang",
+                )
+            updates = body.model_dump(exclude={"version"}, exclude_unset=True)
+            allowed_fields = {"active"}
+            if entity.method == "CARD_TRANSFER":
+                allowed_fields.update({"recipient", "card_number"})
+            for key, value in updates.items():
+                if key not in allowed_fields:
+                    continue
+                if key == "recipient":
+                    value = value.strip()
                 setattr(entity, key, value)
         audit(db, actor, "PAYMENT_DESTINATION_UPDATED", entity, method=entity.method)
         return setting_out(entity)
