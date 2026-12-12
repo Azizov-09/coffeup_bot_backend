@@ -139,7 +139,6 @@ async def price(db: AsyncSession, customer: m.User, data: s.Checkout) -> s.Quote
         snapshot = {"flavor": flavor, "name": product.name, "size": variant.size, "temperature": temperature, "sugar": sugar, "options": options}
         lines.append(s.PricedItem(product_id=product.id, quantity=item.quantity, unit_price=unit_price, **snapshot))
         subtotal += unit_price * item.quantity
-    require(subtotal >= branch.minimum_order, "MINIMUM_ORDER", "Minimal buyurtma summasiga yetmadi")
     km = None
     delivery_fee = 0
     if data.fulfillment == "DELIVERY":

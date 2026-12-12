@@ -176,7 +176,6 @@ class BranchIn(Schema):
     closes_at: str = Field(default="23:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     delivery_radius_km: float = Field(default=8, gt=0, le=100, allow_inf_nan=False)
     delivery_fee: Money = 0
-    minimum_order: Money = 0
     active: bool = True
 
 

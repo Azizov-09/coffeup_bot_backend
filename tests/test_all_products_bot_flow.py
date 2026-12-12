@@ -20,6 +20,7 @@ from app.modules import catalog, customers, files, orders, telegram_admin
 from app.modules import schemas as s
 from app.seeders import real
 from app.seeders.base import identity
+from tests.conftest import login
 
 REAL_CATALOG_PATH = Path(__file__).resolve().parents[1] / "app/seeders/real_catalog.json"
 REAL_ENTRIES = json.loads(REAL_CATALOG_PATH.read_text("utf-8"))["products"]
@@ -292,6 +293,117 @@ async def test_mandatory_business_catalog_pricing_and_hot_cold_equality(
             await customers.validate_item(db, s.CartItemIn(product_id=bardak_id, size="M"))
 
 
+async def test_lower_priced_products_checkout_through_http_without_branch_minimum(
+    client, seed, factory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    storage = tmp_path / "low-priced-checkout-storage"
+    storage.mkdir()
+    monkeypatch.setattr(files, "settings", lambda: SimpleNamespace(storage_path=storage))
+    monkeypatch.setattr(catalog, "settings", lambda: SimpleNamespace(storage_path=storage))
+    monkeypatch.setattr(
+        real, "settings", lambda: SimpleNamespace(environment="test", storage_path=storage)
+    )
+    await real.run(factory=factory)
+
+    products = (
+        ("medovik", "M", 10000),
+        ("lemon-tea", "M", 15000),
+        ("americano", "S", 20000),
+        ("latte", "L", 25000),
+    )
+    methods = ("CASH", "CARD_TRANSFER", "QR_TRANSFER")
+    async with factory.begin() as db:
+        branch = await db.get(m.Branch, seed["branch"])
+        assert branch is not None
+        branch.minimum_order = 100000
+        card = await db.scalar(
+            select(m.PaymentSetting).where(m.PaymentSetting.method == "CARD_TRANSFER")
+        )
+        qr = await db.scalar(
+            select(m.PaymentSetting).where(m.PaymentSetting.method == "QR_TRANSFER")
+        )
+        assert card is not None and qr is not None
+        card.active, card.recipient, card.card_number = True, "Test recipient", "8600000000000000"
+        qr.active, qr.qr_path = True, "qr-test.png"
+
+    await login(client, "customer")
+    for slug, size, expected_price in products:
+        product_id = identity("real:product:" + slug)
+        async with factory() as db:
+            product = await db.get(m.Product, product_id)
+            assert product is not None and product.active
+            item = s.CartItemIn(
+                product_id=product_id,
+                size=size,
+                temperature=product.temperatures[0],
+                flavor=product.flavors[0],
+                sugar=product.sugar_levels[0],
+            ).model_dump(mode="json")
+
+        for fulfillment in ("PICKUP", "DELIVERY"):
+            for method in methods:
+                body = {
+                    "branch_id": seed["branch"],
+                    "fulfillment": fulfillment,
+                    "payment_method": method,
+                    "items": [item],
+                }
+                if fulfillment == "DELIVERY":
+                    body["address"] = {"address": "Test address"}
+                quote_response = await client.post("/api/v1/orders/quote", json=body)
+                assert quote_response.status_code == 200, quote_response.text
+                quote = quote_response.json()
+                assert (
+                    quote["subtotal"],
+                    quote["order_surcharge"],
+                    quote["delivery_fee"],
+                    quote["total"],
+                ) == (expected_price, 10000, 0, expected_price + 10000)
+
+                body["expected_total"] = quote["total"]
+                order_response = await client.post(
+                    "/api/v1/orders",
+                    json=body,
+                    headers={"Idempotency-Key": f"low-{slug}-{fulfillment}-{method}"},
+                )
+                assert order_response.status_code == 200, order_response.text
+                order = order_response.json()
+                assert (order["subtotal"], order["order_surcharge"], order["delivery_fee"], order["total"]) == (
+                    expected_price,
+                    10000,
+                    0,
+                    expected_price + 10000,
+                )
+
+    empty_cart = {
+        "branch_id": seed["branch"],
+        "fulfillment": "PICKUP",
+        "payment_method": "CASH",
+        "items": [],
+    }
+    assert (await client.post("/api/v1/orders/quote", json=empty_cart)).status_code == 422
+    empty_cart["expected_total"] = 10000
+    assert (
+        await client.post(
+            "/api/v1/orders",
+            json=empty_cart,
+            headers={"Idempotency-Key": "low-empty-cart"},
+        )
+    ).status_code == 422
+
+    async with factory() as db:
+        admin_id = await db.scalar(select(m.User.id).where(m.User.role == "ADMIN"))
+        notices = await db.scalar(
+            select(func.count())
+            .select_from(m.Notification)
+            .where(
+                m.Notification.user_id == admin_id,
+                m.Notification.event == "NEW",
+            )
+        )
+        assert notices == len(products) * 2 * len(methods)
+
+
 async def test_brownie_checkout_repairs_stale_single_variant_cart(seed, factory, tmp_path, monkeypatch):
     storage = tmp_path / "brownie-checkout-storage"
     storage.mkdir()
@@ -307,6 +419,9 @@ async def test_brownie_checkout_repairs_stale_single_variant_cart(seed, factory,
     async with factory.begin() as db:
         user = await handlers.customer(db, 789456, "Brownie Checkout")
         user.phone = "+998901112233"
+        branch = await db.get(m.Branch, seed["branch"])
+        assert branch is not None
+        branch.minimum_order = 100000
         await customers.execute(
             "cart",
             "add",

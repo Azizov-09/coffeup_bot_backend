@@ -216,7 +216,6 @@ Implementation/evidence: app/modules/catalog.py, orders.py, schemas.py; tests/te
 - **IMPLEMENTED** `requirements` — Branch selection
 - **IMPLEMENTED** `requirements` — Branch opening hours
 - **IMPLEMENTED** `requirements` — Delivery pricing
-- **IMPLEMENTED** `requirements` — Minimum order amount
 - **IMPLEMENTED** `requirements` — Nearest eligible branch suggestion
 - **IMPLEMENTED** `requirements` — Google Maps and Yandex Maps links
 - **IMPLEMENTED** `rules` — Pickup does not require GPS.

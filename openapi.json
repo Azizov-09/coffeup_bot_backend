@@ -17477,13 +17477,6 @@
             "title": "Delivery Fee",
             "default": 0
           },
-          "minimum_order": {
-            "type": "integer",
-            "maximum": 1000000000.0,
-            "minimum": 0.0,
-            "title": "Minimum Order",
-            "default": 0
-          },
           "active": {
             "type": "boolean",
             "title": "Active",
@@ -17571,13 +17564,6 @@
             "title": "Delivery Fee",
             "default": 0
           },
-          "minimum_order": {
-            "type": "integer",
-            "maximum": 1000000000.0,
-            "minimum": 0.0,
-            "title": "Minimum Order",
-            "default": 0
-          },
           "active": {
             "type": "boolean",
             "title": "Active",
@@ -17658,13 +17644,6 @@
             "maximum": 1000000000.0,
             "minimum": 0.0,
             "title": "Delivery Fee",
-            "default": 0
-          },
-          "minimum_order": {
-            "type": "integer",
-            "maximum": 1000000000.0,
-            "minimum": 0.0,
-            "title": "Minimum Order",
             "default": 0
           },
           "active": {
