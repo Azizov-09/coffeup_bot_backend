@@ -161,7 +161,11 @@ Boshlang‘ich `admin` hisobini Telegramga ulash uchun Render Shell:
 python -m app.hosting cli link-admin-telegram --login admin --bot-username coffeup_bot
 ```
 
-Chiqqan bir martalik havolani faqat tegishli admin o‘z shaxsiy Telegram hisobida ochsin. Havola 10 daqiqa amal qiladi. Bot `/admin`ga username bilan vakolat bermaydi; ulangan numeric Telegram ID va joriy faol ADMIN roli kerak. Revocation:
+Chiqqan bir martalik havolani faqat tegishli admin o‘z shaxsiy Telegram hisobida ochsin. Havola 20 daqiqa amal qiladi. Bot `/admin`ga username bilan vakolat bermaydi; ulangan numeric Telegram ID va joriy faol ADMIN roli kerak.
+
+Web panelda yangi ADMIN yaratilgach, allaqachon ulangan admin botdagi `🔐 Admin ulash` menyusidan yangi hisobning ismi yoki loginini qidirib, havola chiqarishi mumkin. Bu havola ham 20 daqiqalik va bir martalik; uni yangi admin o‘z Telegram akkauntidan ochadi.
+
+Ulanishni bekor qilish:
 
 ```sh
 python -m app.hosting cli unlink-admin-telegram --login admin

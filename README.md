@@ -196,7 +196,9 @@ Telegram `/admin` menyusi: buyurtmalar va hayot sikli, chek/naqd to‘lovni tasd
 
 Bir botning o‘zida 4 umumiy transport handleri bor: admin xabar/callback va mijoz xabar/callback. Buyurtma xabarnomalari tranzaksiyadan keyin outbox orqali yuboriladi; keyingi holatlar mavjud admin xabarini tahrirlaydi. Juda uzun buyurtmaning xabarnomasida birinchi sahifa ko‘rsatiladi, tafsilotlar tugmasi to‘liq tarkibni ochadi. Yetkazish at-least-once cheklovi yuqorida hujjatlashtirilgan.
 
-Admin username orqali vakolat olmaydi. Lokal terminalda mavjud faol ADMIN loginini tanlab, bir martalik havola yarating:
+Web panelda yangi faol ADMIN akkauntini yarating. Telegram admin menyusidagi `🔐 Admin ulash` orqali uning ismi yoki web loginini qidirib, bir martalik havola chiqaring. Havolani faqat yangi adminning o‘ziga yuboring; u havolani ochganda Telegram IDsi avtomatik ulanadi. Username vakolatni tasdiqlash uchun ishlatilmaydi.
+
+Birinchi adminni yoki bot menyusidan foydalana olmaydigan adminni lokal terminaldan ulash uchun:
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.cli link-admin-telegram --login dev_admin --bot-username coffeup_bot
@@ -204,7 +206,7 @@ Admin username orqali vakolat olmaydi. Lokal terminalda mavjud faol ADMIN logini
 .\.venv\Scripts\python.exe -m app.cli unlink-admin-telegram --login dev_admin
 ```
 
-Chiqqan havolani tegishli administrator o‘z Telegram hisobida ochadi; 10 daqiqadan keyin eskiradi va bir marta ishlaydi. Token bazada faqat hash sifatida saqlanadi. `@ibragimov_kh` uchun ham shu tartib kerak; username asosida avtomatik ulash yo‘q. `PUBLIC_FRONTEND_URL`ga mavjud dashboardning HTTPS manzili yozilsa, oddiy URL tugmasi chiqadi; mavjud web autentifikatsiyasi ishlaydi. Frontend va Mini App fayllari o‘zgartirilmagan.
+Chiqqan havolani tegishli administrator o‘z Telegram hisobida ochadi; 20 daqiqadan keyin eskiradi va bir marta ishlaydi. Token bazada faqat hash sifatida saqlanadi. `@ibragimov_kh` uchun ham shu tartib kerak; username asosida avtomatik ulash yo‘q. `PUBLIC_FRONTEND_URL`ga mavjud dashboardning HTTPS manzili yozilsa, oddiy URL tugmasi chiqadi; mavjud web autentifikatsiyasi ishlaydi. Frontend va Mini App fayllari o‘zgartirilmagan.
 
 ## Render deploy
 

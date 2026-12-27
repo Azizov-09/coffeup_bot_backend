@@ -36,7 +36,7 @@ async def issue(db, login: str) -> str:
     assert actor is not None
     await db.execute(update(m.AdminLink).where(m.AdminLink.user_id == actor.id).values(used=True))
     token = secrets.token_urlsafe(24)
-    db.add(m.AdminLink(user_id=actor.id, token_hash=hashlib.sha256(token.encode()).hexdigest(), expires_at=m.now()+timedelta(minutes=10)))
+    db.add(m.AdminLink(user_id=actor.id, token_hash=hashlib.sha256(token.encode()).hexdigest(), expires_at=m.now()+timedelta(minutes=20)))
     audit(db, actor, "TELEGRAM_LINK_ISSUED", actor)
     await db.flush()
     return token

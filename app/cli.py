@@ -211,7 +211,7 @@ async def run(args) -> None:
                 else:
                     await telegram_admin.unlink(db, args.login)
             if args.command == "link-admin-telegram":
-                print("Single-use link expires in 10 minutes. Open only in your private bot chat:")
+                print("Single-use link expires in 20 minutes. Open only in your private bot chat:")
                 print(f"https://t.me/{args.bot_username}?start=admin_{token}")
             else:
                 print("Administrator Telegram access revoked.")

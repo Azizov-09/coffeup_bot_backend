@@ -235,6 +235,7 @@ async def test_admin_link_is_hashed_single_use_expires_and_revokes(seed, factory
         link = await db.scalar(select(m.AdminLink))
         assert link.token_hash == hashlib.sha256(token.encode()).hexdigest()
         assert token not in link.token_hash
+        assert m.now() + timedelta(minutes=19) < link.expires_at <= m.now() + timedelta(minutes=20)
     async with factory.begin() as db:
         actor = await telegram_admin.redeem(db, token, 12345678)
         assert actor.id == seed['admin']
@@ -296,6 +297,57 @@ async def test_admin_bot_permissions_real_dashboard_and_action_confirmation(clie
         actor.active = False
     query = await click('home')
     assert query.answer.call_args.kwargs['show_alert']
+
+
+async def test_admin_can_issue_telegram_link_for_existing_web_admin(seed, factory, monkeypatch):
+    monkeypatch.setattr(bot_admin, "SessionFactory", factory)
+    msg, state, bot = message("/admin"), context(), AsyncMock(spec=Bot)
+    msg.chat.id = msg.from_user.id
+    msg.edit_text = AsyncMock()
+    bot.get_me.return_value = SimpleNamespace(username="coffeeupuz_bot")
+    async with factory.begin() as db:
+        target = m.User(
+            name="Second Administrator",
+            login="second_admin",
+            password_hash="synthetic-test-hash",
+            role="ADMIN",
+        )
+        db.add(target)
+        await db.flush()
+        target_id = target.id
+        token = await telegram_admin.issue(db, "admin")
+        await telegram_admin.redeem(db, token, msg.from_user.id)
+
+    async def click(data):
+        query = MagicMock(spec=CallbackQuery)
+        query.message, query.from_user, query.data, query.id = msg, msg.from_user, "a:" + data, "admin-link-test"
+        query.answer = AsyncMock()
+        await bot_admin.on_callback(query, state, bot)
+        return query
+
+    await click("linkadmin")
+    assert await state.get_state() == "admin_link_search"
+    msg.text = "Second"
+    await bot_admin.on_message(msg, state, bot)
+    candidate_buttons = [
+        button
+        for row in msg.answer.call_args.kwargs["reply_markup"].inline_keyboard
+        for button in row
+    ]
+    invite_button = next(button for button in candidate_buttons if button.callback_data == "a:admininvite:" + target_id)
+    assert "Second Administrator" in invite_button.text
+
+    msg.edit_text.reset_mock()
+    result = await click("admininvite:" + target_id)
+    assert not result.answer.call_args.kwargs.get("show_alert")
+    invite_text = msg.edit_text.call_args.args[0]
+    assert "20 daqiqada eskiradi" in invite_text
+    assert "https://t.me/coffeeupuz_bot?start=admin_" in invite_text
+    invite_token = invite_text.rsplit("start=admin_", 1)[1]
+    async with factory.begin() as db:
+        linked = await telegram_admin.redeem(db, invite_token, 99887766, "new_admin")
+        assert linked.id == target_id
+        assert linked.telegram_id == 99887766
 
 
 async def test_legacy_order_keeps_zero_surcharge(client, seed, factory):

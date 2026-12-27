@@ -85,7 +85,7 @@ async def dashboard(db, actor):
     pending = await db.scalar(select(func.count()).select_from(m.Payment).where(m.Payment.status == "PENDING_VERIFICATION"))
     completed = await db.scalar(reports.date_filters(select(func.count()).select_from(m.Order).where(m.Order.status == "COMPLETED"), m.Order, today, today))
     text = f"<b>☕ COFFEEUP | ADMIN</b>\n\nAssalomu alaykum, {escape(actor.name)}!\n\n<b>📊 Bugungi ko‘rsatkichlar</b>\n💰 Tushum: <b>{money(summary['collected_revenue'])}</b>\n📦 Buyurtmalar: {summary['orders']} ta\n🔔 Yangi: {new} ta\n🧾 Tekshirilmagan to‘lovlar: {pending} ta\n✅ Yakunlangan: {completed} ta"
-    rows = [[(f"🔔 Yangi buyurtmalar ({new})", "list:NEW:0")], [("📦 Faol buyurtmalar", "list:ACTIVE:0"), (f"🧾 To‘lovlar ({pending})", "payments:0")], [("☕ Mahsulotlar", "products:0"), ("👥 Mijozlar", "customers:0")], [("📊 Statistika", "stats:today"), ("✅ Yakunlangan", "list:COMPLETED:0")], [("💬 Murojaatlar", "support:0"), ("⚙️ Sozlamalar", "settings")], [("📢 Xabarnomalar", "notifications")], [("🔄 Yangilash", "home")]]
+    rows = [[(f"🔔 Yangi buyurtmalar ({new})", "list:NEW:0")], [("📦 Faol buyurtmalar", "list:ACTIVE:0"), (f"🧾 To‘lovlar ({pending})", "payments:0")], [("☕ Mahsulotlar", "products:0"), ("👥 Mijozlar", "customers:0")], [("📊 Statistika", "stats:today"), ("✅ Yakunlangan", "list:COMPLETED:0")], [("💬 Murojaatlar", "support:0"), ("⚙️ Sozlamalar", "settings")], [("📢 Xabarnomalar", "notifications")], [("🔐 Admin ulash", "linkadmin")], [("🔄 Yangilash", "home")]]
     url = settings().public_frontend_url
     parsed = urlparse(url)
     if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
@@ -274,6 +274,26 @@ async def on_message(message: Message, state: FSMContext, bot):
                 await state.set_state(None)
                 await state.update_data(customer_search=text[:120])
                 result = await customer_list(db, actor, 0, text[:120])
+            elif current == "admin_link_search":
+                search = text.strip().lstrip("@").strip()
+                require(1 <= len(search) <= 120, "INVALID_SEARCH", "Admin ismi yoki loginini yozing")
+                await state.clear()
+                pattern = "%"+search+"%"
+                candidates = (await db.scalars(
+                    select(m.User).where(
+                        m.User.role == "ADMIN",
+                        m.User.active.is_(True),
+                        m.User.telegram_id.is_(None),
+                        m.User.login.is_not(None),
+                        (m.User.name.ilike(pattern) | m.User.login.ilike(pattern)),
+                    ).order_by(m.User.name, m.User.login).limit(8)
+                )).all()
+                rows = [[(f"{candidate.name} · @{candidate.login}", f"admininvite:{candidate.id}")] for candidate in candidates]
+                result = (
+                    "<b>🔐 Telegramga ulash uchun adminni tanlang</b>"
+                    + ("\nFaol, ulanmagan admin topilmadi. Avval web panelda ADMIN akkauntini yarating." if not candidates else ""),
+                    rows + HOME,
+                )
             elif current == "admin_reply":
                 require(0 < len(text) <= 4000, "INVALID_TEXT", "Javobni yozing")
                 support = await get(db, m.Support, data["support_id"])
@@ -397,11 +417,40 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
         parts = (query.data or "")[2:].split(":")
         action = parts[0]
         message = query.message
+        bot_username = None
+        if action == "admininvite":
+            bot_username = (await bot.get_me()).username
+            require(bool(bot_username), "BOT_USERNAME_MISSING", "Bot username aniqlanmadi")
+            assert bot_username is not None
         async with SessionFactory.begin() as db:
             actor = await telegram_admin.principal(db, query.from_user.id, getattr(query.from_user, "username", None))
             if action == "home":
                 await state.clear()
                 result = await dashboard(db, actor)
+            elif action == "linkadmin":
+                await state.set_state("admin_link_search")
+                result = (
+                    "Web panelda yaratilgan faol adminning ismi yoki loginini kiriting. "
+                    "Telegram username emas, web paneldagi login bo‘yicha ham qidirish mumkin.",
+                    HOME,
+                )
+            elif action == "admininvite":
+                target = await get(db, m.User, parts[1])
+                require(
+                    target.role == "ADMIN" and target.active and target.telegram_id is None and target.login,
+                    "ADMIN_LINK_UNAVAILABLE",
+                    "Bu admin faol emas yoki Telegramga allaqachon ulangan",
+                )
+                assert target.login is not None
+                token = await telegram_admin.issue(db, target.login)
+                invite = f"https://t.me/{bot_username}?start=admin_{token}"
+                await state.clear()
+                result = (
+                    f"<b>🔐 {escape(target.name)} uchun bir martalik admin havolasi</b>\n"
+                    "Havolani yangi adminning o‘ziga yuboring; u 20 daqiqada eskiradi.\n"
+                    f"{invite}",
+                    HOME,
+                )
             elif action == "list":
                 status, page = parts[1], int(parts[2])
                 stmt = orders.visible_orders(actor)
