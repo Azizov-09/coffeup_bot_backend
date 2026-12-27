@@ -147,10 +147,13 @@ def describe_variants(
 ) -> list[str]:
     lines: list[str] = []
     if len(variants) > 1:
-        lines.append(
-            "O‘lchamlar: "
-            + ", ".join(f"{size_label(v.size)} ({money(v.price)})" for v in variants)
-        )
+        if is_hot_dog_product(product):
+            lines.append("Narxlar: " + " / ".join(money(v.price) for v in variants))
+        else:
+            lines.append(
+                "O‘lchamlar: "
+                + ", ".join(f"{size_label(v.size)} ({money(v.price)})" for v in variants)
+            )
     temps = ordered_temperatures(product.temperatures)
     if len(temps) > 1:
         lines.append("Harorat: " + " / ".join(temp_label(t) for t in temps))
@@ -245,11 +248,19 @@ def render_customization_step(
 
     if step == "size":
         rows = [
-            [(f"{size_label(v.size)} — {money(v.price)}", f"size:{v.size}")]
+            [
+                (
+                    f"💵 {money(v.price)}"
+                    if is_hot_dog_product(product)
+                    else f"{size_label(v.size)} — {money(v.price)}",
+                    f"size:{v.size}",
+                )
+            ]
             for v in variants
         ]
         rows.append([("⬅️ Orqaga", "stepback")])
-        return f"{header}\n\n🥤 Hajmini tanlang:", rows
+        prompt = "💰 Narxni tanlang:" if is_hot_dog_product(product) else "🥤 Hajmini tanlang:"
+        return f"{header}\n\n{prompt}", rows
 
     if step == "sugar":
         sugar_buttons = [(sugar_label(level), f"sugar:{level}") for level in product.sugar_levels]
@@ -278,7 +289,10 @@ def render_customization_step(
         emoji = "🥖" if is_hot_dog_product(product) else "🍯"
         summary_lines.append(f"{emoji} {label}: {escape(chosen_flavor)}")
     if "size" in steps or coffee:
-        summary_lines.append(f"🥤 Hajm: {escape(size_label(variant.size))}")
+        if is_hot_dog_product(product):
+            summary_lines.append(f"💵 Narx: {money(variant.price)}")
+        else:
+            summary_lines.append(f"🥤 Hajm: {escape(size_label(variant.size))}")
     if "sugar" in steps:
         summary_lines.append(f"🍬 Shakar: {escape(sugar_label(chosen_sugar))}")
     if "options" in steps:
@@ -418,7 +432,11 @@ async def show_cart(message: Message, telegram_id: int, name: str) -> None:
                     else item.flavor
                 )
             if len(all_variants) > 1 or coffee:
-                details.append(size_label(item.size))
+                details.append(
+                    money(variant.price)
+                    if is_hot_dog_product(product)
+                    else size_label(item.size)
+                )
             if supports_sugar(product, category):
                 details.append(f"Shakar: {sugar_label(item.sugar)}")
             if opts:
@@ -477,10 +495,18 @@ async def _send_checkout_quote(
     show_cart_button: bool = False,
 ) -> None:
     """Persist frozen checkout payload and display itemized totals to confirm."""
-    item_lines = [
-        f"• {escape(item.name)} × {item.quantity} ({escape(size_label(item.size))}, {escape(temp_label(item.temperature))}) — {money(item.unit_price * item.quantity)}"
-        for item in quote.items
-    ]
+    item_lines = []
+    for item in quote.items:
+        variant_label = (
+            money(item.unit_price)
+            if is_hot_dog_product(item.name)
+            else size_label(item.size)
+        )
+        item_lines.append(
+            f"• {escape(item.name)} × {item.quantity} "
+            f"({escape(variant_label)}, {escape(temp_label(item.temperature))}) — "
+            f"{money(item.unit_price * item.quantity)}"
+        )
     await state.update_data(
         expected_total=quote.total,
         checkout_payload={**body.model_dump(mode="json"), "expected_total": quote.total},
@@ -518,7 +544,11 @@ async def _show_pre_payment_summary(
         quote = await orders.price(db, user, body)
     item_lines = []
     for item in quote.items:
-        variant = f"{escape(size_label(item.size))}" if item.size else ""
+        variant = (
+            escape(money(item.unit_price))
+            if is_hot_dog_product(item.name)
+            else f"{escape(size_label(item.size))}" if item.size else ""
+        )
         item_lines.append(
             f"{product_emoji(item.name)} {escape(item.name)}"
             + (f" — {variant}" if variant else "")
@@ -1507,7 +1537,13 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                         item_lines = [
                             f"{product_emoji(item.snapshot.get('name', ''))} "
                             f"{escape(item.snapshot.get('name', 'Mahsulot'))}"
-                            + (f" — {escape(size_label(item.snapshot.get('size', 'M')))}" if item.snapshot.get("size") else "")
+                            + (
+                                f" — {money(item.unit_price)}"
+                                if is_hot_dog_product(item.snapshot.get("name", ""))
+                                else f" — {escape(size_label(item.snapshot.get('size', 'M')))}"
+                                if item.snapshot.get("size")
+                                else ""
+                            )
                             + (
                                 f" · 🥖 {escape(item.snapshot.get('flavor', 'Non'))}"
                                 if is_hot_dog_product(item.snapshot.get("name", ""))
