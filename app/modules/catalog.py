@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.business import product_flavors
 from app.core.config import settings
 from app.core.errors import require
 from app.db import models as m
@@ -45,6 +46,7 @@ def resolve_product_image(product: m.Product) -> Path | None:
 
 async def product_out(db: AsyncSession, product: m.Product) -> dict[str, Any]:
     result = {c.name: getattr(product, c.name) for c in m.Product.__table__.columns if c.name != "image_path"}
+    result["flavors"] = product_flavors(product)
     result["variants"] = [s.VariantIn.model_validate(v) for v in (await db.scalars(select(m.Variant).where(m.Variant.product_id == product.id).order_by(m.Variant.size))).all()]
     result["image_url"] = f"/api/v1/products/{product.id}/image" if product.image_path else None
     return result

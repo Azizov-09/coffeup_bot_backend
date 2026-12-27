@@ -117,6 +117,47 @@ async def test_offline_bot_registration_contact_catalog_cart_checkout_tracking(s
     assert any("NEW" in call.args[0] for call in msg.answer.call_args_list)
 
 
+async def test_hot_dog_bot_offers_bread_then_keeps_size_selection(seed, factory, monkeypatch):
+    monkeypatch.setattr(handlers, "SessionFactory", factory)
+    async with factory.begin() as db:
+        product = await db.get(m.Product, seed["product"])
+        product.name = "Hot Dog"
+        product.flavors = ["Klassik"]
+        product.temperatures = ["HOT"]
+        product.sugar_levels = [0]
+        category = await db.get(m.Category, product.category_id)
+        category.name = "Fast Food"
+        variants = (
+            await db.scalars(select(m.Variant).where(m.Variant.product_id == product.id))
+        ).all()
+        medium = next(variant for variant in variants if variant.size == "M")
+        medium.price = 35000
+        db.add_all([
+            m.Variant(product_id=product.id, size="S", price=25000),
+            m.Variant(product_id=product.id, size="L", price=45000),
+        ])
+
+    state, bot, msg = context(), AsyncMock(spec=Bot), message()
+    await state.update_data(branch_id=seed["branch"])
+    await callback(msg, state, bot, "product:" + seed["product"])
+    assert "Non turini tanlang" in msg.answer.call_args.args[0]
+    bread_buttons = msg.answer.call_args.kwargs["reply_markup"].inline_keyboard
+    assert [row[0].text for row in bread_buttons[:2]] == ["🥖 Non", "🥖 Baton"]
+
+    await callback(msg, state, bot, "flavor:1")
+    size_buttons = msg.answer.call_args.kwargs["reply_markup"].inline_keyboard
+    assert [row[0].text for row in size_buttons[:3]] == [
+        "🥤 Kichik — 25 000 so‘m",
+        "🥤 O‘rtacha — 35 000 so‘m",
+        "🥤 Katta — 45 000 so‘m",
+    ]
+    await callback(msg, state, bot, "size:L")
+    summary = msg.answer.call_args.args[0]
+    assert "Non turi: Baton" in summary
+    assert "Hajm: Katta" in summary
+    assert "45 000 so‘m" in summary
+
+
 async def test_offline_bot_gps_manual_address_and_cancel_navigation(seed, factory, monkeypatch):
     monkeypatch.setattr(handlers, "SessionFactory", factory)
     state, bot, msg = context(), AsyncMock(spec=Bot), message()

@@ -4,6 +4,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.business import product_flavors
 from app.core.errors import require
 from app.db import models as m
 from app.modules import catalog
@@ -30,7 +31,7 @@ async def validate_item(db: AsyncSession, data: s.CartItemIn) -> None:
     product = await get(db, m.Product, data.product_id)
     category = await get(db, m.Category, product.category_id)
     require(product.active and category.active, "PRODUCT_UNAVAILABLE", "Mahsulot faol emas")
-    require(data.flavor in product.flavors, "INVALID_FLAVOR", "Ta’m mavjud emas")
+    require(data.flavor in product_flavors(product), "INVALID_FLAVOR", "Tanlangan variant mavjud emas")
     variants = (
         await db.scalars(select(m.Variant).where(m.Variant.product_id == product.id))
     ).all()
@@ -57,8 +58,9 @@ async def reconcile_cart_item(db: AsyncSession, item: m.CartItem) -> None:
     if len(product.temperatures) == 1 and item.temperature != product.temperatures[0]:
         item.temperature = product.temperatures[0]
         changed = True
-    if len(product.flavors) == 1 and item.flavor != product.flavors[0]:
-        item.flavor = product.flavors[0]
+    flavors = product_flavors(product)
+    if item.flavor not in flavors:
+        item.flavor = flavors[0]
         changed = True
     if len(product.sugar_levels) == 1 and item.sugar != product.sugar_levels[0]:
         item.sugar = product.sugar_levels[0]

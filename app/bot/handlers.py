@@ -43,7 +43,10 @@ from app.bot.ui import (
 from app.core.business import (
     TEMP_BUTTON_LABELS,
     is_coffee_product,
+    is_hot_dog_product,
     ordered_temperatures,
+    product_flavor_label,
+    product_flavors,
     size_label,
     sort_variants,
     sugar_label,
@@ -127,7 +130,7 @@ def active_steps_for_product(
     temps = ordered_temperatures(product.temperatures)
     if is_coffee_product(product, category) or len(temps) > 1:
         steps.append("temp")
-    if len(product.flavors) > 1:
+    if len(product_flavors(product)) > 1:
         steps.append("flavor")
     if len(variants) > 1:
         steps.append("size")
@@ -153,8 +156,9 @@ def describe_variants(
         lines.append("Harorat: " + " / ".join(temp_label(t) for t in temps))
     elif is_coffee_product(product, category) and temps:
         lines.append(f"Harorat: {temp_label(temps[0])}")
-    if len(product.flavors) > 1:
-        lines.append("Ta’mlar: " + " / ".join(product.flavors))
+    flavors = product_flavors(product)
+    if len(flavors) > 1:
+        lines.append(product_flavor_label(product, plural=True) + ": " + " / ".join(flavors))
     return lines
 
 
@@ -189,9 +193,10 @@ def render_customization_step(
     chosen_temp = data.get("temperature") or temps[0]
     if chosen_temp not in temps:
         chosen_temp = temps[0]
-    chosen_flavor = data.get("flavor") or product.flavors[0]
-    if chosen_flavor not in product.flavors:
-        chosen_flavor = product.flavors[0]
+    flavors = product_flavors(product)
+    chosen_flavor = data.get("flavor") or flavors[0]
+    if chosen_flavor not in flavors:
+        chosen_flavor = flavors[0]
     chosen_sugar = data.get("sugar", product.sugar_levels[0])
     if chosen_sugar not in product.sugar_levels:
         chosen_sugar = product.sugar_levels[0]
@@ -227,9 +232,16 @@ def render_customization_step(
         return f"{header}\n\n{prompt}", rows
 
     if step == "flavor":
-        rows = [[(flavor, f"flavor:{index}")] for index, flavor in enumerate(product.flavors)]
+        rows = [[
+            ("🥖 " + flavor if is_hot_dog_product(product) else flavor, f"flavor:{index}")
+        ] for index, flavor in enumerate(flavors)]
         rows.append([("⬅️ Orqaga", "stepback")])
-        return f"{header}\n\n🍯 Ta’mini tanlang:", rows
+        prompt = (
+            "🥖 Non turini tanlang:"
+            if is_hot_dog_product(product)
+            else "🍯 Ta’mini tanlang:"
+        )
+        return f"{header}\n\n{prompt}", rows
 
     if step == "size":
         rows = [
@@ -261,8 +273,10 @@ def render_customization_step(
         summary_lines.append(
             f"🌡 Harorat: {escape(TEMP_BUTTON_LABELS.get(chosen_temp, temp_label(chosen_temp)))}"
         )
-    if "flavor" in steps or len(product.flavors) > 1:
-        summary_lines.append(f"🍯 Ta’m: {escape(chosen_flavor)}")
+    if "flavor" in steps or len(flavors) > 1:
+        label = product_flavor_label(product)
+        emoji = "🥖" if is_hot_dog_product(product) else "🍯"
+        summary_lines.append(f"{emoji} {label}: {escape(chosen_flavor)}")
     if "size" in steps or coffee:
         summary_lines.append(f"🥤 Hajm: {escape(size_label(variant.size))}")
     if "sugar" in steps:
@@ -394,10 +408,15 @@ async def show_cart(message: Message, telegram_id: int, name: str) -> None:
             subtotal += line_total
             details: list[str] = []
             coffee = is_coffee_product(product, category)
+            flavors = product_flavors(product)
             if coffee or len(product.temperatures) > 1:
                 details.append(TEMP_BUTTON_LABELS.get(item.temperature, temp_label(item.temperature)))
-            if len(product.flavors) > 1 or item.flavor != "Klassik":
-                details.append(item.flavor)
+            if len(flavors) > 1 or item.flavor != "Klassik":
+                details.append(
+                    f"{product_flavor_label(product)}: {item.flavor}"
+                    if is_hot_dog_product(product)
+                    else item.flavor
+                )
             if len(all_variants) > 1 or coffee:
                 details.append(size_label(item.size))
             if supports_sugar(product, category):
@@ -1000,6 +1019,7 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                         patch = _selection_reset()
                     else:
                         temps = ordered_temperatures(product.temperatures)
+                        flavors = product_flavors(product)
                         steps = active_steps_for_product(product, category, variants, options)
                         default_sugar = 0 if 0 in product.sugar_levels else product.sugar_levels[0]
                         patch = {
@@ -1016,8 +1036,8 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                             ),
                             "flavor": (
                                 edit.flavor
-                                if edit and edit.flavor in product.flavors
-                                else product.flavors[0]
+                                if edit and edit.flavor in flavors
+                                else flavors[0]
                             ),
                             "sugar": (
                                 edit.sugar
@@ -1143,8 +1163,9 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                     elif action == "flavor":
                         require(value.isdigit(), "INVALID_FLAVOR", "Ta’m mavjud emas")
                         index = int(value)
-                        require(0 <= index < len(product.flavors), "INVALID_FLAVOR", "Ta’m mavjud emas")
-                        updated_data["flavor"] = product.flavors[index]
+                        flavors = product_flavors(product)
+                        require(0 <= index < len(flavors), "INVALID_FLAVOR", "Tanlangan variant mavjud emas")
+                        updated_data["flavor"] = flavors[index]
                         updated_data["picked_flavor"] = True
                         advance_from("flavor")
                     elif action == "size":
@@ -1223,7 +1244,7 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                                 return
                         chosen_size = updated_data.get("size") or variants[0].size
                         chosen_temp = updated_data.get("temperature") or ordered_temperatures(product.temperatures)[0]
-                        chosen_flavor = updated_data.get("flavor") or product.flavors[0]
+                        chosen_flavor = updated_data.get("flavor") or product_flavors(product)[0]
                         chosen_sugar = updated_data.get(
                             "sugar", 0 if 0 in product.sugar_levels else product.sugar_levels[0]
                         )
@@ -1487,6 +1508,11 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
                             f"{product_emoji(item.snapshot.get('name', ''))} "
                             f"{escape(item.snapshot.get('name', 'Mahsulot'))}"
                             + (f" — {escape(size_label(item.snapshot.get('size', 'M')))}" if item.snapshot.get("size") else "")
+                            + (
+                                f" · 🥖 {escape(item.snapshot.get('flavor', 'Non'))}"
+                                if is_hot_dog_product(item.snapshot.get("name", ""))
+                                else ""
+                            )
                             + f" × {item.quantity}"
                             for item in order_items
                         ]

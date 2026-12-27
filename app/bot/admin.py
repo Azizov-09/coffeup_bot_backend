@@ -18,7 +18,10 @@ from app.bot.ui import html_pages, money, send_product_preview, send_styled
 from app.core.business import (
     SIZE_ORDER,
     is_coffee_product,
+    is_hot_dog_product,
     ordered_temperatures,
+    product_flavor_label,
+    product_flavors,
     size_label,
     sugar_label,
     temp_label,
@@ -104,6 +107,7 @@ async def order_card(db, actor, identity, *, new_order=False):
     lines = [f"<b>{heading}{escape(order.number)}</b> · {STATUSES[order.status]}", order.created_at.astimezone(TZ).strftime("%d.%m.%Y %H:%M"), f"\n👤 {escape(customer.name)} · {escape(customer.phone or 'Telefon yo‘q')}", f"🏪 {escape(branch.name)}", "\n<b>🛍 Buyurtma tarkibi</b>"]
     for item in items:
         snap = item.snapshot
+        is_hot_dog = is_hot_dog_product(snap.get("name", ""))
         opts_list = snap.get("options", [])
         options = ", ".join(
             f"{escape(o['name'])} (+{money(int(o['price_delta']))})" if o.get("price_delta") else escape(o["name"])
@@ -114,7 +118,8 @@ async def order_card(db, actor, identity, *, new_order=False):
         sugar_text = sugar_label(int(snap.get("sugar", 0)))
         lines.append(
             f"☕ <b>{escape(snap['name'])}</b> × {item.quantity}\n"
-            f"🌡 Harorat: {escape(temp_text)} · 🍯 Ta’m: {escape(snap.get('flavor', 'Klassik'))}\n"
+            f"🌡 Harorat: {escape(temp_text)} · "
+            f"{'🥖 Non turi' if is_hot_dog else '🍯 Ta’m'}: {escape(snap.get('flavor', 'Klassik'))}\n"
             f"🥤 Hajm: {escape(size_text)} · 🍬 Shakar: {escape(sugar_text)}\n"
             f"➕ Qo‘shimchalar: {options}\n"
             f"💵 {money(item.unit_price)} × {item.quantity} = <b>{money(item.unit_price * item.quantity)}</b>"
@@ -259,8 +264,9 @@ async def on_message(message: Message, state: FSMContext, bot):
             elif current == "admin_flavors":
                 raw_flavors = [part.strip() for part in text.split(",") if part.strip()]
                 unique_flavors = list(dict.fromkeys(raw_flavors))
-                require(1 <= len(unique_flavors) <= 20 and all(len(item) <= 80 for item in unique_flavors), "INVALID_FLAVORS", "1–20 ta ta’m nomini vergul bilan yozing")
                 product = await get(db, m.Product, data["product_id"])
+                flavor_label = product_flavor_label(product, plural=True)
+                require(1 <= len(unique_flavors) <= 20 and all(len(item) <= 80 for item in unique_flavors), "INVALID_FLAVORS", f"1–20 ta {flavor_label.lower()} nomini vergul bilan yozing")
                 payload = s.ProductOut.model_validate(await catalog.product_out(db, product)).model_dump()
                 body = s.ProductPatch(
                     **{k: payload[k] for k in s.ProductIn.model_fields if k != "flavors"},
@@ -333,14 +339,19 @@ async def customer_list(db, actor, page, search=""):
 
 
 def _flavor_choices(product: m.Product) -> list[str]:
+    if is_hot_dog_product(product):
+        return product_flavors(product)
     return list(dict.fromkeys([*PRESET_FLAVORS, *product.flavors]))
 
 
 def _flavors_card(product: m.Product) -> tuple[str, list]:
     choices = _flavor_choices(product)
-    text = f"<b>🍯 {escape(product.name)} · Ta’mlarni boshqarish</b>\nJoriy ta’mlar: {escape(' / '.join(product.flavors))}"
+    flavors = product_flavors(product)
+    label = product_flavor_label(product, plural=True)
+    emoji = "🥖" if is_hot_dog_product(product) else "🍯"
+    text = f"<b>{emoji} {escape(product.name)} · {label}ni boshqarish</b>\nJoriy {label.lower()}: {escape(' / '.join(flavors))}"
     rows = [
-        [(f"{'🟢' if fl in product.flavors else '⚪'} {fl}", f"tf:{product.id}:{idx}:{product.version}")]
+        [(f"{'🟢' if fl in flavors else '⚪'} {fl}", f"tf:{product.id}:{idx}:{product.version}")]
         for idx, fl in enumerate(choices)
     ]
     rows.append([("✏️ Yangi ta’mlar yozish", f"ef:{product.id}:{product.version}")])
@@ -354,6 +365,9 @@ async def _build_product_card(db, product: m.Product) -> tuple[str, list]:
     sale_status = "Faol (sotuvda)" if product.active else "Qoralama (sotuv yopiq)"
     menu_status = "Menyuda ko‘rinadi" if product.menu_visible else "Menyuda yashirin"
     temps_text = " / ".join(temp_label(t) for t in ordered_temperatures(product.temperatures))
+    flavors = product_flavors(product)
+    flavor_label = product_flavor_label(product, plural=True)
+    flavor_emoji = "🥖" if is_hot_dog_product(product) else "🍯"
     sorted_variants = sorted(payload["variants"], key=lambda v: (SIZE_ORDER.get(v["size"], 99), v["price"], v["size"]))
     coffee = is_coffee_product(product, category)
     single_fixed_m = len(sorted_variants) == 1 and sorted_variants[0]["size"] == "M" and not coffee
@@ -369,7 +383,7 @@ async def _build_product_card(db, product: m.Product) -> tuple[str, list]:
         + f"Sotuv: {sale_status}\n"
         + f"Menyu: {menu_status}\n"
         + f"🌡 Harorat: {escape(temps_text)}\n"
-        + f"🍯 Ta’mlar: {escape(' / '.join(product.flavors))}"
+        + f"{flavor_emoji} {flavor_label}: {escape(' / '.join(flavors))}"
     )
     rows: list = []
     for variant in sorted_variants:
@@ -399,7 +413,9 @@ async def _build_product_card(db, product: m.Product) -> tuple[str, list]:
         (f"{'🟢' if t in product.temperatures else '⚪'} {'🔥' if t == 'HOT' else '🧊'} {temp_label(t)}", f"tt:{product.id}:{t}:{product.version}")
         for t in ("HOT", "COLD")
     ])
-    rows.append([("🍯 Ta’mlarni boshqarish", "flavors:" + product.id)])
+    flavor_label = product_flavor_label(product, plural=True)
+    flavor_emoji = "🥖" if is_hot_dog_product(product) else "🍯"
+    rows.append([(f"{flavor_emoji} {flavor_label}ni boshqarish", "flavors:" + product.id)])
     if product.active or sorted_variants:
         rows.append([("❌ Faolsizlantirish" if product.active else "✅ Faollashtirish", f"toggle:{product.id}:{product.version}")])
     rows.append([("🙈 Menyudan yashirish" if product.menu_visible else "👁 Menyuda ko‘rsatish", f"menuvis:{product.id}:{product.version}")])
@@ -630,7 +646,9 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                 elif action == "ef":
                     await state.set_data({"owner": actor.id, "product_id": product.id, "version": int(parts[2])})
                     await state.set_state("admin_flavors")
-                    result = ("Ta’mlarni vergul bilan yozing (masalan: Klassik, Karamel, Vanil)", [[("⬅️ Orqaga", "flavors:" + product.id)]] + HOME)
+                    label = product_flavor_label(product, plural=True)
+                    examples = "Non, Baton" if is_hot_dog_product(product) else "Klassik, Karamel, Vanil"
+                    result = (f"{label}ni vergul bilan yozing (masalan: {examples})", [[("⬅️ Orqaga", "flavors:" + product.id)]] + HOME)
                 else:
                     target_size = parts[2] if action == "price" else "M"
                     await state.set_data({"owner": actor.id, "action": "price" if action == "price" else "photo", "identity": product.id, "product_id": product.id, "size": target_size, "version": int(parts[3] if action == "price" else parts[2])})

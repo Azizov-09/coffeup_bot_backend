@@ -10,6 +10,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.business import product_flavors
 from app.core.errors import require
 from app.core.security import branch_access
 from app.db import models as m
@@ -114,10 +115,11 @@ async def price(db: AsyncSession, customer: m.User, data: s.Checkout) -> s.Quote
         category = await get(db, m.Category, product.category_id)
         available = await db.get(m.ProductAvailability, (item.product_id, branch.id))
         require(product.active and category.active and (available is None or available.available), "PRODUCT_UNAVAILABLE", "Mahsulot mavjud emas")
-        flavor = product.flavors[0] if len(product.flavors) == 1 else item.flavor
+        flavors = product_flavors(product)
+        flavor = flavors[0] if len(flavors) == 1 else item.flavor
         temperature = product.temperatures[0] if len(product.temperatures) == 1 else item.temperature
         sugar = product.sugar_levels[0] if len(product.sugar_levels) == 1 else item.sugar
-        require(flavor in product.flavors, "INVALID_FLAVOR", "Ta’m mavjud emas")
+        require(flavor in flavors, "INVALID_FLAVOR", "Tanlangan variant mavjud emas")
         require(temperature in product.temperatures and sugar in product.sugar_levels, "INVALID_COMBINATION", "Mahsulot tanlovlari noto‘g‘ri")
         variants = (
             await db.scalars(select(m.Variant).where(m.Variant.product_id == product.id))

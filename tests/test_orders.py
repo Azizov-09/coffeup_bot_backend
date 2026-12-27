@@ -48,6 +48,27 @@ async def test_cash_delivery_lifecycle_and_branch_privacy(client, seed):
     assert (await client.get("/api/v1/auth/me")).json()["bonus_balance"] == 1050
 
 
+async def test_hot_dog_bread_choices_keep_selected_size_price(client, seed, factory):
+    async with factory.begin() as db:
+        product = await db.get(m.Product, seed["product"])
+        product.name = "Hot Dog"
+        product.flavors = ["Klassik"]
+
+    await login(client, "customer")
+    quoted_items = []
+    for bread in ("Non", "Baton"):
+        body = checkout_data(seed)
+        body["items"][0]["flavor"] = bread
+        response = await client.post("/api/v1/orders/quote", json=body)
+        assert response.status_code == 200, response.text
+        item = response.json()["items"][0]
+        assert item["flavor"] == bread
+        quoted_items.append(item)
+
+    assert quoted_items[0]["size"] == quoted_items[1]["size"] == "M"
+    assert quoted_items[0]["unit_price"] == quoted_items[1]["unit_price"] == 25000
+
+
 async def test_new_order_outbox_targets_staff_and_includes_persisted_payment(client, seed, factory):
     async with factory.begin() as db:
         card = await db.scalar(select(m.PaymentSetting).where(m.PaymentSetting.method == "CARD_TRANSFER"))

@@ -14,6 +14,7 @@ SUGAR_LABELS: dict[int, str] = {0: "Shakarsiz", 1: "Kam", 2: "O‘rtacha", 3: "K
 COFFEE_CATEGORY_MARKERS = ("kofe", "coffee")
 COFFEE_NAME_MARKERS = ("kofe", "coffee", "espresso", "amerikano", "americano", "latte", "kapuchino", "cappuccino")
 DESSERT_CATEGORY_MARKERS = ("desert", "dessert", "shirinlik", "tort", "pishiriq")
+HOT_DOG_BREAD_CHOICES = ["Non", "Baton"]
 
 
 class _VariantLike(Protocol):
@@ -69,6 +70,25 @@ def is_coffee_product(product: Any, category: Any | None = None) -> bool:
         return True
     prod_name = (getattr(product, "name", "") or "").strip().lower()
     return any(marker in prod_name for marker in COFFEE_NAME_MARKERS)
+
+
+def is_hot_dog_product(product: Any) -> bool:
+    name = getattr(product, "name", product) or ""
+    compact = "".join(char for char in str(name).casefold() if char.isalnum())
+    return compact.startswith("hotdog")
+
+
+def product_flavors(product: Any) -> list[str]:
+    flavors = list(getattr(product, "flavors", None) or ["Klassik"])
+    if is_hot_dog_product(product) and flavors == ["Klassik"]:
+        return HOT_DOG_BREAD_CHOICES.copy()
+    return flavors
+
+
+def product_flavor_label(product: Any, *, plural: bool = False) -> str:
+    if is_hot_dog_product(product):
+        return "Non turlari" if plural else "Non turi"
+    return "Ta’mlar" if plural else "Ta’m"
 
 
 def supports_sugar(product: Any, category: Any | None = None) -> bool:
