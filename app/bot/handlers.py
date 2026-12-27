@@ -803,7 +803,7 @@ async def on_message(message: Message, state: FSMContext, bot: Bot) -> None:
                 )
             await state.set_state(None)
             await message.answer("Bahongiz qabul qilindi", reply_markup=MENU)
-        elif text in {"Kofe buyurtma qilish", "/menu"}:
+        elif text in {"Buyurtma ber", "Kofe buyurtma qilish", "/menu"}:
             await show_branches(message)
         elif text in {"Mening savatim", "/cart"}:
             await show_cart(message, sender.id, sender.full_name)

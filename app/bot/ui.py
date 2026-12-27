@@ -45,6 +45,9 @@ PRODUCT_EMOJIS: dict[str, str] = {
     "pirog": "🥧",
     "paxlava": "🍯",
     "baklava": "🍯",
+    "hot dog": "🌭",
+    "hot-dog": "🌭",
+    "hotdog": "🌭",
     "choco fruit": "🍓",
     "bardak choy": "🫖",
     "limon choy": "🍋",
@@ -52,14 +55,18 @@ PRODUCT_EMOJIS: dict[str, str] = {
 
 
 def product_emoji(name: str) -> str:
-    return PRODUCT_EMOJIS.get(name.strip().lower(), "☕")
+    normalized = name.strip().casefold()
+    compact = "".join(char for char in normalized if char.isalnum())
+    if compact == "hotdog":
+        return "🌭"
+    return PRODUCT_EMOJIS.get(normalized, "☕")
 
 
 def product_button_label(name: str) -> str:
     return f"{product_emoji(name)} {name}"
 
 MENU_ITEMS = [
-    [("☕", "Kofe buyurtma qilish", "primary"), ("🛒", "Mening savatim", "success")],
+    [("🛍️", "Buyurtma ber", "primary"), ("🛒", "Mening savatim", "success")],
     [("📦", "Buyurtmalarim", "primary"), ("❤️", "Sevimlilar", "primary")],
     [("🎁", "Bonuslarim", "success"), ("🔥", "Aksiyalar", "success")],
     [("📍", "Filiallar", "primary"), ("👤", "Profilim", "primary")],

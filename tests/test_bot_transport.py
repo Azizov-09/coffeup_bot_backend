@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 
 from app.bot import admin as bot_admin
 from app.bot import handlers
-from app.bot.ui import MENU, inline
+from app.bot.ui import MENU, inline, normalize_menu_text, product_emoji
 from app.core.business import DEFAULT_CONTACT_PHONE, display_contact_phone
 from app.db import models as m
 from app.modules import catalog, files, orders
@@ -55,6 +55,19 @@ def assert_clickable_phone(call, expected=DEFAULT_CONTACT_PHONE):
     encoded = text.encode("utf-16-le")
     assert encoded[phone.offset * 2:(phone.offset + phone.length) * 2].decode("utf-16-le") == display_contact_phone(expected)
     assert call.kwargs["parse_mode"] is None
+
+
+def test_hot_dog_uses_hot_dog_emoji():
+    assert product_emoji("Hot Dog") == "🌭"
+    assert product_emoji("hot-dog") == "🌭"
+    assert product_emoji("hotdog") == "🌭"
+    assert product_emoji(" 🌭 Hot Dog ") == "🌭"
+
+
+def test_order_menu_button_uses_general_order_label():
+    button_text = MENU.keyboard[0][0].text
+    assert button_text == "🛍️ Buyurtma ber"
+    assert normalize_menu_text(button_text) == "Buyurtma ber"
 
 
 async def test_offline_bot_registration_contact_catalog_cart_checkout_tracking(seed, factory, monkeypatch):
