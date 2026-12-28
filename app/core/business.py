@@ -91,6 +91,10 @@ def product_flavor_label(product: Any, *, plural: bool = False) -> str:
     return "Ta’mlar" if plural else "Ta’m"
 
 
+def product_size_emoji(product: Any) -> str:
+    return "🌭" if is_hot_dog_product(product) else "🥤"
+
+
 def supports_sugar(product: Any, category: Any | None = None) -> bool:
     if is_dessert_category(category):
         return False

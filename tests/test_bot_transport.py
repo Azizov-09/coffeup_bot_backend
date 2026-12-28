@@ -147,22 +147,22 @@ async def test_hot_dog_bot_offers_bread_then_keeps_size_selection(seed, factory,
     await callback(msg, state, bot, "flavor:1")
     size_buttons = msg.answer.call_args.kwargs["reply_markup"].inline_keyboard
     assert [row[0].text for row in size_buttons[:3]] == [
-        "💵 25 000 so‘m",
-        "💵 35 000 so‘m",
-        "💵 45 000 so‘m",
+        "🌭 Kichik — 25 000 so‘m",
+        "🌭 O‘rtacha — 35 000 so‘m",
+        "🌭 Katta — 45 000 so‘m",
     ]
-    assert "Narxni tanlang" in msg.answer.call_args.args[0]
+    assert "🌭 Hajmini tanlang:" in msg.answer.call_args.args[0]
     await callback(msg, state, bot, "size:L")
     summary = msg.answer.call_args.args[0]
     assert "Non turi: Baton" in summary
-    assert "Narx: 45 000 so‘m" in summary
-    assert "Hajm:" not in summary
+    assert "🌭 Hajm: Katta" in summary
     assert "45 000 so‘m" in summary
     await callback(msg, state, bot, "add")
     await callback(msg, state, bot, "cart")
     cart_text = msg.answer.call_args.args[0]
+    assert "🌭" in cart_text
+    assert "Katta" in cart_text
     assert "45 000 so‘m" in cart_text
-    assert "Katta" not in cart_text
 
 
 async def test_offline_bot_gps_manual_address_and_cancel_navigation(seed, factory, monkeypatch):

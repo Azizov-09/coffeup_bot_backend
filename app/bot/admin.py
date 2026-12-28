@@ -14,7 +14,7 @@ from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, Inli
 from fastapi import UploadFile
 from sqlalchemy import func, select
 
-from app.bot.ui import html_pages, money, send_product_preview, send_styled
+from app.bot.ui import html_pages, money, product_emoji, send_product_preview, send_styled
 from app.core.business import (
     SIZE_ORDER,
     is_coffee_product,
@@ -22,6 +22,7 @@ from app.core.business import (
     ordered_temperatures,
     product_flavor_label,
     product_flavors,
+    product_size_emoji,
     size_label,
     sugar_label,
     temp_label,
@@ -117,10 +118,10 @@ async def order_card(db, actor, identity, *, new_order=False):
         temp_text = temp_label(str(snap.get("temperature", "")))
         sugar_text = sugar_label(int(snap.get("sugar", 0)))
         lines.append(
-            f"☕ <b>{escape(snap['name'])}</b> × {item.quantity}\n"
+            f"{product_emoji(snap['name'])} <b>{escape(snap['name'])}</b> × {item.quantity}\n"
             f"🌡 Harorat: {escape(temp_text)} · "
             f"{'🥖 Non turi' if is_hot_dog else '🍯 Ta’m'}: {escape(snap.get('flavor', 'Klassik'))}\n"
-            f"🥤 Hajm: {escape(size_text)} · 🍬 Shakar: {escape(sugar_text)}\n"
+            f"{product_size_emoji(snap.get('name', ''))} Hajm: {escape(size_text)} · 🍬 Shakar: {escape(sugar_text)}\n"
             f"➕ Qo‘shimchalar: {options}\n"
             f"💵 {money(item.unit_price)} × {item.quantity} = <b>{money(item.unit_price * item.quantity)}</b>"
         )
@@ -371,12 +372,13 @@ async def _build_product_card(db, product: m.Product) -> tuple[str, list]:
     sorted_variants = sorted(payload["variants"], key=lambda v: (SIZE_ORDER.get(v["size"], 99), v["price"], v["size"]))
     coffee = is_coffee_product(product, category)
     single_fixed_m = len(sorted_variants) == 1 and sorted_variants[0]["size"] == "M" and not coffee
+    size_emoji = product_size_emoji(product)
     price_lines = [
-        f"💵 Narx: {money(v['price'])}" if single_fixed_m else f"🥤 {size_label(v['size'])}: {money(v['price'])}"
+        f"💵 Narx: {money(v['price'])}" if single_fixed_m else f"{size_emoji} {size_label(v['size'])}: {money(v['price'])}"
         for v in sorted_variants
     ]
     text = (
-        f"<b>☕ {escape(product.name)}</b>\n"
+        f"<b>{product_emoji(product.name)} {escape(product.name)}</b>\n"
         f"📋 {escape(category.name)}\n"
         f"{escape(product.description)}\n"
         + ("\n".join(price_lines) + "\n" if price_lines else "")
