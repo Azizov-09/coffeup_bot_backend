@@ -1,6 +1,6 @@
 import hashlib
 import io
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -8,7 +8,8 @@ import pytest
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import SendMessage
-from aiogram.types import CallbackQuery
+from aiogram.types import CallbackQuery, MessageOriginUser
+from aiogram.types import User as TgUser
 from PIL import Image
 from pypdf import PdfWriter
 from sqlalchemy import func, select, update
@@ -348,6 +349,120 @@ async def test_admin_can_issue_telegram_link_for_existing_web_admin(seed, factor
         linked = await telegram_admin.redeem(db, invite_token, 99887766, "new_admin")
         assert linked.id == target_id
         assert linked.telegram_id == 99887766
+
+
+async def test_admin_bot_can_add_invite_and_detach_telegram_admins(seed, factory, monkeypatch):
+    monkeypatch.setattr(bot_admin, "SessionFactory", factory)
+    msg, state, bot = message("/admin"), context(), AsyncMock(spec=Bot)
+    msg.chat.id = msg.from_user.id
+    msg.edit_text = AsyncMock()
+    bot.get_me.return_value = SimpleNamespace(username="coffeeupuz_bot")
+
+    async with factory.begin() as db:
+        # An existing customer already started the bot with this telegram_id; adding as admin must detach cleanly without mutating customer row.
+        existing_cust = await db.get(m.User, seed["customer"])
+        assert existing_cust is not None
+        existing_cust.telegram_id = 444555666
+        existing_cust.name = "Sardorbek Mijoz"
+        barista = await db.scalar(select(m.User).where(m.User.role == "BARISTA"))
+        assert barista is not None
+        barista.telegram_id = 333222111
+        token = await telegram_admin.issue(db, "admin")
+        await telegram_admin.redeem(db, token, msg.from_user.id)
+
+    async def click(data, caller=msg, caller_state=state):
+        query = MagicMock(spec=CallbackQuery)
+        query.message, query.from_user, query.data, query.id = caller, caller.from_user, "a:" + data, "admin-mgmt-test"
+        query.answer = AsyncMock()
+        await bot_admin.on_callback(query, caller_state, bot)
+        return query
+
+    # 1) Adding by @username alone is safely rejected with quick invite button.
+    await click("addadmin")
+    await click("addadmin_id")
+    assert await state.get_state() == "admin_add_id"
+    msg.text = "@some_username"
+    await bot_admin.on_message(msg, state, bot)
+    assert "Faqat @username bilan admin qo‘shib bo‘lmaydi" in msg.answer.call_args.args[0]
+    assert await state.get_state() == "admin_add_id"
+
+    # 2) Adding by numeric Telegram ID + name works immediately and preserves customer row.
+    msg.text = "444555666 Sardor Admin"
+    await bot_admin.on_message(msg, state, bot)
+    assert "Yangi admin qo‘shildi" in msg.answer.call_args.args[0]
+    assert await state.get_state() is None
+
+    async with factory() as db:
+        new_adm = await db.scalar(select(m.User).where(m.User.telegram_id == 444555666, m.User.role == "ADMIN"))
+        assert new_adm is not None and new_adm.name == "Sardor Admin" and new_adm.login is None
+        same_cust = await db.get(m.User, seed["customer"])
+        assert same_cust is not None and same_cust.role == "CUSTOMER" and same_cust.telegram_id is None
+
+    # Newly added admin can immediately use /admin and unlink safely even with login=None.
+    second_msg, second_state = message("/admin", telegram_id=444555666), context()
+    second_msg.chat.id = 444555666
+    second_msg.edit_text = AsyncMock()
+    await bot_admin.on_message(second_msg, second_state, bot)
+    assert "COFFEEUP | ADMIN" in second_msg.answer.call_args.args[0]
+    await click("unlink", caller=second_msg, caller_state=second_state)
+    await click("yes", caller=second_msg, caller_state=second_state)
+    async with factory() as db:
+        assert await db.scalar(select(m.User).where(m.User.telegram_id == 444555666)) is None
+
+    # 3) Shared contact and forwarded user message add admins via their verified Telegram ID.
+    await click("addadmin_id")
+    msg.text = ""
+    msg.contact = SimpleNamespace(user_id=777888999, first_name="Kamol", last_name="Boss")
+    await bot_admin.on_message(msg, state, bot)
+    assert "Kamol Boss" in msg.answer.call_args.args[0]
+    msg.contact = None
+
+    await click("addadmin_id")
+    msg.forward_origin = MessageOriginUser(
+        date=datetime.now(UTC),
+        sender_user=TgUser(id=666777888, is_bot=False, first_name="Forward", last_name="Admin", username="fwd_boss"),
+    )
+    await bot_admin.on_message(msg, state, bot)
+    assert "Forward Admin" in msg.answer.call_args.args[0]
+    assert "@fwd_boss" in msg.answer.call_args.args[0]
+    msg.forward_origin = None
+
+    # 4) Quick invite link works without pre-existing web admin account.
+    await click("addadmin_link")
+    msg.text = "Havola Admin"
+    await bot_admin.on_message(msg, state, bot)
+    invite_msg = msg.answer.call_args.args[0]
+    assert "https://t.me/coffeeupuz_bot?start=admin_" in invite_msg
+    token_str = invite_msg.rsplit("start=admin_", 1)[1].strip()
+
+    invitee_msg = message("/start admin_" + token_str, telegram_id=112233445)
+    invitee_msg.chat.id = 112233445
+    invitee_msg.from_user.username = "havola_boss"
+    await bot_admin.on_message(invitee_msg, context(), bot)
+    assert "COFFEEUP | ADMIN" in invitee_msg.answer.call_args.args[0]
+
+    # 5) Admin cannot hijack BARISTA telegram_id or detach themselves, but can detach other admins.
+    await click("addadmin_id")
+    msg.text = "333222111"
+    await bot_admin.on_message(msg, state, bot)
+    assert "boshqa xodimga ulangan" in msg.answer.call_args.args[0]
+    await state.clear()
+
+    await click("admins:0")
+    admin_cbs = [b.callback_data for r in msg.edit_text.call_args.kwargs["reply_markup"].inline_keyboard for b in r if b.callback_data]
+    assert any(value and value.startswith("a:adminview:") for value in admin_cbs)
+    self_detach = await click(f"admindetach:{seed['admin']}:1")
+    assert self_detach.answer.call_args.kwargs["show_alert"]
+
+    async with factory() as db:
+        kamol = await db.scalar(select(m.User).where(m.User.telegram_id == 777888999))
+        assert kamol is not None
+        kamol_id, kamol_ver = kamol.id, kamol.version
+    await click(f"admindetach:{kamol_id}:{kamol_ver}")
+    await click("yes")
+    async with factory() as db:
+        removed = await db.get(m.User, kamol_id)
+        assert removed is not None and removed.telegram_id is None and removed.active is False
 
 
 async def test_legacy_order_keeps_zero_surcharge(client, seed, factory):

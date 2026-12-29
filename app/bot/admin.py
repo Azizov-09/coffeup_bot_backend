@@ -10,7 +10,14 @@ from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Filter
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    CallbackQuery,
+    FSInputFile,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    MessageOriginUser,
+)
 from fastapi import UploadFile
 from sqlalchemy import func, select
 
@@ -48,11 +55,11 @@ def keyboard(rows):
         cells = []
         for label, value in row:
             style = None
-            if value.startswith(("cancel", "reject", "unlink", "dv:")) or (value.startswith("toggle:") and label.startswith(("❌", "O‘chirish"))):
+            if value.startswith(("cancel", "reject", "unlink", "dv:", "admindetach:")) or (value.startswith("toggle:") and label.startswith(("❌", "O‘chirish"))):
                 style = "danger"
-            elif value.startswith(("accept", "complete", "approve", "confirm-cash", "yes", "stats:")) or (value.startswith("pref:") and label.startswith("🟢")) or (value.startswith("toggle:") and label.startswith(("✅", "Faollashtirish"))):
+            elif value.startswith(("accept", "complete", "approve", "confirm-cash", "yes", "stats:", "addadmin")) or (value.startswith("pref:") and label.startswith("🟢")) or (value.startswith("toggle:") and label.startswith(("✅", "Faollashtirish"))):
                 style = "success"
-            elif value.startswith(("https://", "list:NEW:", "payments:", "receipt:", "payment:", "location:", "tt:", "tf:", "flavors:", "ef:")):
+            elif value.startswith(("https://", "list:NEW:", "payments:", "receipt:", "payment:", "location:", "tt:", "tf:", "flavors:", "ef:", "admins:", "adminview:", "admininvite:")):
                 style = "primary"
             data = {"text": label, "url" if value.startswith("https://") else "callback_data": value if value.startswith("https://") else "a:"+value}
             if style and "style" in InlineKeyboardButton.model_fields:
@@ -89,7 +96,7 @@ async def dashboard(db, actor):
     pending = await db.scalar(select(func.count()).select_from(m.Payment).where(m.Payment.status == "PENDING_VERIFICATION"))
     completed = await db.scalar(reports.date_filters(select(func.count()).select_from(m.Order).where(m.Order.status == "COMPLETED"), m.Order, today, today))
     text = f"<b>☕ COFFEEUP | ADMIN</b>\n\nAssalomu alaykum, {escape(actor.name)}!\n\n<b>📊 Bugungi ko‘rsatkichlar</b>\n💰 Tushum: <b>{money(summary['collected_revenue'])}</b>\n📦 Buyurtmalar: {summary['orders']} ta\n🔔 Yangi: {new} ta\n🧾 Tekshirilmagan to‘lovlar: {pending} ta\n✅ Yakunlangan: {completed} ta"
-    rows = [[(f"🔔 Yangi buyurtmalar ({new})", "list:NEW:0")], [("📦 Faol buyurtmalar", "list:ACTIVE:0"), (f"🧾 To‘lovlar ({pending})", "payments:0")], [("☕ Mahsulotlar", "products:0"), ("👥 Mijozlar", "customers:0")], [("📊 Statistika", "stats:today"), ("✅ Yakunlangan", "list:COMPLETED:0")], [("💬 Murojaatlar", "support:0"), ("⚙️ Sozlamalar", "settings")], [("📢 Xabarnomalar", "notifications")], [("🔐 Admin ulash", "linkadmin")], [("🔄 Yangilash", "home")]]
+    rows = [[(f"🔔 Yangi buyurtmalar ({new})", "list:NEW:0")], [("📦 Faol buyurtmalar", "list:ACTIVE:0"), (f"🧾 To‘lovlar ({pending})", "payments:0")], [("☕ Mahsulotlar", "products:0"), ("👥 Mijozlar", "customers:0")], [("📊 Statistika", "stats:today"), ("✅ Yakunlangan", "list:COMPLETED:0")], [("💬 Murojaatlar", "support:0"), ("⚙️ Sozlamalar", "settings")], [("📢 Xabarnomalar", "notifications")], [("👑 Adminlar", "admins:0"), ("🔐 Admin ulash", "linkadmin")], [("🔄 Yangilash", "home")]]
     url = settings().public_frontend_url
     parsed = urlparse(url)
     if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
@@ -240,6 +247,10 @@ async def on_message(message: Message, state: FSMContext, bot):
     try:
         result: tuple[str, list]
         text = (message.text or "").strip()
+        invite_bot_username = None
+        if await state.get_state() == "admin_add_link" and not text.startswith(("/start", "/admin", "/cancel")):
+            invite_bot_username = (await bot.get_me()).username
+            require(bool(invite_bot_username), "BOT_USERNAME_MISSING", "Bot username aniqlanmadi")
         async with SessionFactory.begin() as db:
             username = getattr(message.from_user, "username", None)
             if text.startswith("/start admin_"):
@@ -301,6 +312,49 @@ async def on_message(message: Message, state: FSMContext, bot):
                     + ("\nFaol, ulanmagan admin topilmadi. Avval web panelda ADMIN akkauntini yarating." if not candidates else ""),
                     rows + HOME,
                 )
+            elif current == "admin_add_id":
+                extracted = _extract_telegram_target(message)
+                if extracted is not None:
+                    tg_id, candidate_name, candidate_username = extracted
+                    added = await telegram_admin.grant_by_telegram_id(
+                        db, actor, tg_id, name=candidate_name, username=candidate_username
+                    )
+                    await state.clear()
+                    result = _admin_detail_card(
+                        added, actor, notice="✅ Yangi admin qo‘shildi! Endi /admin orqali kirishi mumkin."
+                    )
+                else:
+                    parsed = _parse_telegram_id_input(text)
+                    if parsed is None:
+                        result = (
+                            "⚠️ <b>Faqat @username bilan admin qo‘shib bo‘lmaydi</b> (Telegram API va xavfsizlik cheklovi).\n\n"
+                            "Quyidagilardan birini yuboring:\n"
+                            "• Raqamli Telegram ID: <code>123456789</code>\n"
+                            "• ID va ism: <code>123456789 Ali</code>\n"
+                            "• Yoki odamning <b>kontaktini</b> / biror <b>xabarini forward</b> qiling.\n\n"
+                            "Agar ID ni bilmasangiz, <b>🔗 Tezkor taklif havolasi</b> yaratib yuboring.",
+                            [[("🔗 Tezkor taklif havolasi", "addadmin_link")], [("👑 Adminlar", "admins:0")]] + HOME,
+                        )
+                    else:
+                        tg_id, custom_name = parsed
+                        added = await telegram_admin.grant_by_telegram_id(db, actor, tg_id, name=custom_name)
+                        await state.clear()
+                        result = _admin_detail_card(
+                            added, actor, notice="✅ Yangi admin qo‘shildi! Endi /admin orqali kirishi mumkin."
+                        )
+            elif current == "admin_add_link":
+                require(1 <= len(text) <= 120, "INVALID_NAME", "Admin ismini kiriting (1–120 belgi)")
+                assert invite_bot_username is not None
+                target, token = await telegram_admin.create_invite(db, actor, text)
+                invite = f"https://t.me/{invite_bot_username}?start=admin_{token}"
+                await state.clear()
+                result = (
+                    f"<b>🔗 {escape(target.name)} uchun bir martalik admin havolasi</b>\n\n"
+                    "Shu havolani yangi adminning o‘ziga yuboring — u bosishi bilan Telegram ID si avtomatik bog‘lanadi.\n"
+                    "⏳ Havola 20 daqiqa amal qiladi.\n\n"
+                    f"{invite}",
+                    [[("👑 Adminlar", "admins:0")]] + HOME,
+                )
             elif current == "admin_reply":
                 require(0 < len(text) <= 4000, "INVALID_TEXT", "Javobni yozing")
                 support = await get(db, m.Support, data["support_id"])
@@ -337,6 +391,107 @@ async def customer_list(db, actor, page, search=""):
         rows.append([("➡️ Keyingi", f"{prefix}:{page+1}")])
     rows += [[("🔎 Qidirish", "search")]]+HOME
     return "<b>👥 Mijozlar</b>"+("\nMijoz topilmadi" if not entities else ""), rows
+
+
+def _extract_telegram_target(message: Message) -> tuple[int, str, str | None] | None:
+    contact = getattr(message, "contact", None)
+    if contact is not None:
+        user_id = getattr(contact, "user_id", None)
+        if isinstance(user_id, int):
+            first = getattr(contact, "first_name", "") or ""
+            last = getattr(contact, "last_name", "") or ""
+            full_name = " ".join(part for part in (str(first).strip(), str(last).strip()) if part)
+            return user_id, full_name, None
+        if isinstance(getattr(contact, "phone_number", None), str):
+            require(False, "CONTACT_ID_MISSING", "Bu kontakt Telegram akkauntiga ulanmagan. Raqamli Telegram ID yozing.")
+    origin = getattr(message, "forward_origin", None)
+    if isinstance(origin, MessageOriginUser):
+        sender = origin.sender_user
+        require(not sender.is_bot, "INVALID_TELEGRAM_ID", "Bot hisobini admin qilib bo‘lmaydi")
+        return sender.id, sender.full_name, sender.username
+    origin_type = getattr(origin, "type", None)
+    if isinstance(origin_type, str) and origin_type in {"hidden_user", "chat", "channel"}:
+        require(
+            False,
+            "FORWARD_PRIVACY_HIDDEN",
+            "Foydalanuvchi maxfiylik sozlamasi tufayli ID yashirilgan. Raqamli Telegram ID yozing yoki taklif havolasidan foydalaning.",
+        )
+    fwd = getattr(message, "forward_from", None)
+    fwd_id = getattr(fwd, "id", None)
+    if isinstance(fwd_id, int):
+        require(not getattr(fwd, "is_bot", False), "INVALID_TELEGRAM_ID", "Bot hisobini admin qilib bo‘lmaydi")
+        fwd_name = str(getattr(fwd, "full_name", "") or "")
+        fwd_user = getattr(fwd, "username", None)
+        return fwd_id, fwd_name, fwd_user if isinstance(fwd_user, str) else None
+    return None
+
+
+def _parse_telegram_id_input(text: str) -> tuple[int, str] | None:
+    cleaned = text.strip()
+    if not cleaned:
+        return None
+    if "|" in cleaned:
+        id_raw, name_raw = cleaned.split("|", 1)
+    else:
+        parts = cleaned.split(None, 1)
+        id_raw = parts[0]
+        name_raw = parts[1] if len(parts) > 1 else ""
+    id_part = id_raw.strip()
+    if not id_part.isdecimal() or int(id_part) <= 0:
+        return None
+    return int(id_part), name_raw.strip()
+
+
+async def _admin_list(db, page: int) -> tuple[str, list]:
+    entities = (
+        await db.scalars(
+            select(m.User)
+            .where(m.User.role == "ADMIN", m.User.active.is_(True) | m.User.telegram_id.is_not(None))
+            .order_by(m.User.telegram_id.is_(None).asc(), m.User.name.asc(), m.User.id.asc())
+            .offset(page * 8)
+            .limit(9)
+        )
+    ).all()
+    rows: list = []
+    for adm in entities[:8]:
+        if adm.telegram_id is not None and adm.active:
+            badge = "👑 "
+        elif adm.active:
+            badge = "⏳ "
+        else:
+            badge = "⚪ "
+        extra = f" ({adm.telegram_username})" if adm.telegram_username else (f" (@{adm.login})" if adm.login else "")
+        rows.append([(f"{badge}{adm.name}{extra}"[:60], "adminview:" + adm.id)])
+    if page:
+        rows.append([("⬅️ Oldingi", f"admins:{page - 1}")])
+    if len(entities) > 8:
+        rows.append([("➡️ Keyingi", f"admins:{page + 1}")])
+    rows.append([("➕ Admin qo‘shish", "addadmin"), ("🔐 Web adminni ulash", "linkadmin")])
+    return (
+        "<b>👑 Telegram va Web adminlar</b>\n\n"
+        "👑 — Telegramga ulangan · ⏳ — Taklif havolasi kutilmoqda",
+        rows + HOME,
+    )
+
+
+def _admin_detail_card(target: m.User, actor: m.User, *, notice: str = "") -> tuple[str, list]:
+    status_line = "🟢 Telegramga ulangan" if target.telegram_id is not None else "⏳ Telegramga ulanmagan"
+    active_line = "Faol" if target.active else "Nofaol"
+    lines = [
+        *([notice, ""] if notice else []),
+        f"<b>👑 {escape(target.name)}</b>",
+        f"Holati: {active_line} · {status_line}",
+        f"🆔 Telegram ID: <code>{target.telegram_id}</code>" if target.telegram_id is not None else "🆔 Telegram ID: ulanmagan",
+        f"👤 Telegram username: {escape(target.telegram_username or '—')}",
+        f"🌐 Web login: {escape(target.login)}" if target.login else "🌐 Web login: yo‘q (faqat Telegram bot)",
+    ]
+    rows: list = []
+    if target.active and target.telegram_id is None:
+        rows.append([("🔗 Taklif havolasi berish", "admininvite:" + target.id)])
+    if target.id != actor.id and (target.telegram_id is not None or target.login is None):
+        rows.append([("❌ Adminlikdan olish", f"admindetach:{target.id}:{target.version}")])
+    rows.append([("⬅️ Adminlar ro‘yxati", "admins:0")])
+    return "\n".join(lines), rows + HOME
 
 
 def _flavor_choices(product: m.Product) -> list[str]:
@@ -445,6 +600,58 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
             if action == "home":
                 await state.clear()
                 result = await dashboard(db, actor)
+            elif action == "admins":
+                await state.clear()
+                page = max(0, int(parts[1])) if len(parts) > 1 and parts[1].isdigit() else 0
+                result = await _admin_list(db, page)
+            elif action == "addadmin":
+                await state.clear()
+                result = (
+                    "<b>➕ Yangi admin qo‘shish</b>\n\n"
+                    "Bot ichidan yangi admin qo‘shish usulini tanlang:\n"
+                    "• <b>Telegram ID / Kontakt</b> — raqamli ID kiriting, kontakt yuboring yoki xabarini forward qiling.\n"
+                    "• <b>Taklif havolasi</b> — faqat ismini kiriting, 20 daqiqalik bir martalik havola beriladi.\n"
+                    "• <b>Web adminni ulash</b> — web panelda ochilgan adminni bog‘lash.",
+                    [
+                        [("🆔 Telegram ID / Kontakt bilan", "addadmin_id")],
+                        [("🔗 Taklif havolasi (tezkor)", "addadmin_link")],
+                        [("🔐 Web panel adminini ulash", "linkadmin")],
+                        [("⬅️ Adminlar ro‘yxati", "admins:0")],
+                    ] + HOME,
+                )
+            elif action == "addadmin_id":
+                await state.set_state("admin_add_id")
+                result = (
+                    "<b>🆔 Yangi adminning Telegram ID sini yuboring</b>\n\n"
+                    "Quyidagilardan birini yuboring:\n"
+                    "• Raqamli Telegram ID: <code>123456789</code>\n"
+                    "• ID va ism: <code>123456789 Ali</code>\n"
+                    "• Yangi adminning <b>kontaktini</b> yoki biror <b>xabarini forward</b> qiling\n\n"
+                    "ℹ️ Faqat @username bilan qo‘shib bo‘lmaydi (Telegram cheklovi va xavfsizlik sababidan).",
+                    [[("🔗 Taklif havolasi yaratish", "addadmin_link")], [("⬅️ Orqaga", "addadmin")]] + HOME,
+                )
+            elif action == "addadmin_link":
+                await state.set_state("admin_add_link")
+                result = (
+                    "<b>🔗 Yangi admin uchun tezkor havola</b>\n\n"
+                    "Yangi adminning ismini yozing (masalan: <code>Sardor</code>).\n"
+                    "Bot bergan havolani unga yuborsangiz, bosishi bilan Telegram ID si avtomatik ulanadi.",
+                    [[("⬅️ Orqaga", "addadmin")]] + HOME,
+                )
+            elif action == "adminview":
+                target = await get(db, m.User, parts[1])
+                require(target.role == "ADMIN", "ADMIN_REQUIRED", "Admin topilmadi")
+                result = _admin_detail_card(target, actor)
+            elif action == "admindetach":
+                target = await get(db, m.User, parts[1])
+                require(target.role == "ADMIN", "ADMIN_REQUIRED", "Admin topilmadi")
+                require(target.id != actor.id, "SELF_MODIFICATION", "O‘z admin huquqingizni olib tashlay olmaysiz", 409)
+                await state.set_data({"action": "admindetach", "identity": target.id, "version": int(parts[2]), "owner": actor.id})
+                await state.set_state("admin_confirm")
+                result = (
+                    f"<b>❌ {escape(target.name)}</b> adminlik huquqidan olinsinmi?",
+                    [[("✅ Tasdiqlash", "yes")], [("⬅️ Bekor qilish", "adminview:" + target.id)]] + HOME,
+                )
             elif action == "linkadmin":
                 await state.set_state("admin_link_search")
                 result = (
@@ -453,21 +660,14 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                     HOME,
                 )
             elif action == "admininvite":
-                target = await get(db, m.User, parts[1])
-                require(
-                    target.role == "ADMIN" and target.active and target.telegram_id is None and target.login,
-                    "ADMIN_LINK_UNAVAILABLE",
-                    "Bu admin faol emas yoki Telegramga allaqachon ulangan",
-                )
-                assert target.login is not None
-                token = await telegram_admin.issue(db, target.login)
+                target, token = await telegram_admin.issue_for_user(db, actor, parts[1])
                 invite = f"https://t.me/{bot_username}?start=admin_{token}"
                 await state.clear()
                 result = (
                     f"<b>🔐 {escape(target.name)} uchun bir martalik admin havolasi</b>\n"
                     "Havolani yangi adminning o‘ziga yuboring; u 20 daqiqada eskiradi.\n"
                     f"{invite}",
-                    HOME,
+                    [[("👑 Adminlar", "admins:0")]] + HOME,
                 )
             elif action == "list":
                 status, page = parts[1], int(parts[2])
@@ -547,9 +747,14 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                     )
                     await catalog.execute("products", "update", db, actor, id=product.id, body=body)
                     result = ("✅ Narx saqlandi va mahsulot sotuvga tayyor!", [[("☕ Mahsulotga qaytish", "product:" + product.id)]] + HOME)
+                elif operation == "admindetach":
+                    removed = await telegram_admin.remove_admin(db, actor, data["identity"], data["version"])
+                    result = (
+                        f"✅ {escape(removed.name)} Telegram adminligidan olib tashlandi",
+                        [[("👑 Adminlar", "admins:0")]] + HOME,
+                    )
                 elif operation == "unlink":
-                    assert actor.login is not None
-                    await telegram_admin.unlink(db, actor.login)
+                    await telegram_admin.unlink_user(db, actor.id)
                     result = ("🔐 Telegram admin ulanishi bekor qilindi", [])
                 else:
                     require(False, "INVALID_ACTION", "Amal mavjud emas")
