@@ -113,6 +113,26 @@ async def grant_by_telegram_id(db, actor: m.User, telegram_id: int, *, name: str
     return target
 
 
+async def grant_by_telegram_username(
+    db, actor: m.User, username: str, *, name: str = ""
+) -> m.User:
+    normalized = normalize_username(username)
+    require(normalized is not None, "INVALID_USERNAME", "Telegram username noto‘g‘ri")
+    matches = (
+        await db.scalars(
+            select(m.User)
+            .where(m.User.telegram_username == normalized, m.User.telegram_id.is_not(None))
+            .with_for_update()
+        )
+    ).all()
+    require(bool(matches), "TELEGRAM_USERNAME_NOT_FOUND", "Bu username botga hali tanish emas. U odam botga /start yuborsin yoki taklif havolasidan foydalaning.", 404)
+    require(len(matches) == 1, "TELEGRAM_USERNAME_AMBIGUOUS", "Username bo‘yicha bir nechta akkaunt topildi. Telegram ID yoki taklif havolasidan foydalaning.", 409)
+    target = matches[0]
+    return await grant_by_telegram_id(
+        db, actor, target.telegram_id, name=name, username=normalized
+    )
+
+
 async def redeem(db, token: str, telegram_id: int, username: str | None = None) -> m.User:
     await orders.finance_lock(db)
     link = await db.scalar(select(m.AdminLink).where(m.AdminLink.token_hash == hashlib.sha256(token.encode()).hexdigest()).with_for_update())

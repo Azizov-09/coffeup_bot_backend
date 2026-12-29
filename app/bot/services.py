@@ -1,3 +1,5 @@
+import re
+
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,3 +22,14 @@ async def customer(db: AsyncSession, telegram_id: int, name: str, referral: str 
         if referrer and referrer.active and referrer.role == "CUSTOMER":
             db.add(m.Referral(referrer_id=referrer.id, customer_id=user.id))
     return user
+
+
+async def remember_username(db: AsyncSession, telegram_id: int, username: str | None) -> None:
+    cleaned = (username or "").strip().lstrip("@")
+    if not re.fullmatch(r"[A-Za-z0-9_]{3,63}", cleaned):
+        return
+    user = await db.scalar(
+        select(m.User).where(m.User.telegram_id == telegram_id, m.User.role == "CUSTOMER")
+    )
+    if user is not None:
+        user.telegram_username = "@" + cleaned

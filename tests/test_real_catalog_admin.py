@@ -364,6 +364,11 @@ async def test_admin_bot_can_add_invite_and_detach_telegram_admins(seed, factory
         assert existing_cust is not None
         existing_cust.telegram_id = 444555666
         existing_cust.name = "Sardorbek Mijoz"
+        existing_cust.telegram_username = "@sardor_customer"
+        second_cust = await db.get(m.User, seed["customer2"])
+        assert second_cust is not None
+        second_cust.telegram_id = 555666777
+        second_cust.telegram_username = "@known_user"
         barista = await db.scalar(select(m.User).where(m.User.role == "BARISTA"))
         assert barista is not None
         barista.telegram_id = 333222111
@@ -377,16 +382,28 @@ async def test_admin_bot_can_add_invite_and_detach_telegram_admins(seed, factory
         await bot_admin.on_callback(query, caller_state, bot)
         return query
 
-    # 1) Adding by @username alone is safely rejected with quick invite button.
+    # 1) Unknown usernames cannot be resolved; a username the bot has seen can be used.
     await click("addadmin")
     await click("addadmin_id")
     assert await state.get_state() == "admin_add_id"
     msg.text = "@some_username"
     await bot_admin.on_message(msg, state, bot)
-    assert "Faqat @username bilan admin qo‘shib bo‘lmaydi" in msg.answer.call_args.args[0]
+    assert "botga hali tanish emas" in msg.answer.call_args.args[0]
     assert await state.get_state() == "admin_add_id"
 
+    msg.text = "@known_user User orqali"
+    await bot_admin.on_message(msg, state, bot)
+    assert "username orqali admin qo‘shildi" in msg.answer.call_args.args[0]
+    assert await state.get_state() is None
+
+    async with factory() as db:
+        username_admin = await db.scalar(
+            select(m.User).where(m.User.telegram_id == 555666777, m.User.role == "ADMIN")
+        )
+        assert username_admin is not None and username_admin.name == "User orqali"
+
     # 2) Adding by numeric Telegram ID + name works immediately and preserves customer row.
+    await click("addadmin_id")
     msg.text = "444555666 Sardor Admin"
     await bot_admin.on_message(msg, state, bot)
     assert "Yangi admin qo‘shildi" in msg.answer.call_args.args[0]
@@ -463,6 +480,22 @@ async def test_admin_bot_can_add_invite_and_detach_telegram_admins(seed, factory
     async with factory() as db:
         removed = await db.get(m.User, kamol_id)
         assert removed is not None and removed.telegram_id is None and removed.active is False
+
+
+async def test_customer_bot_remembers_telegram_username(seed, factory, monkeypatch):
+    monkeypatch.setattr(bot_admin, "SessionFactory", factory)
+    from app.bot import handlers
+
+    monkeypatch.setattr(handlers, "SessionFactory", factory)
+    customer_message, customer_state = message("/start", telegram_id=887766554), context()
+    customer_message.chat.id = customer_message.from_user.id
+    customer_message.from_user.username = "known_customer"
+    customer_message.answer = AsyncMock()
+    await handlers.on_message(customer_message, customer_state, AsyncMock(spec=Bot))
+
+    async with factory() as db:
+        user = await db.scalar(select(m.User).where(m.User.telegram_id == 887766554))
+        assert user is not None and user.telegram_username == "@known_customer"
 
 
 async def test_legacy_order_keeps_zero_surcharge(client, seed, factory):

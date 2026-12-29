@@ -25,7 +25,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.bot.services import customer
+from app.bot.services import customer, remember_username
 from app.bot.ui import (
     CONTACT,
     LOCATION,
@@ -690,6 +690,8 @@ async def on_message(message: Message, state: FSMContext, bot: Bot) -> None:
     sender = message.from_user
     text = normalize_menu_text((message.text or "").strip())
     try:
+        async with SessionFactory.begin() as db:
+            await remember_username(db, sender.id, getattr(sender, "username", None))
         data = await state.get_data()
         current = await state.get_state()
         if text in {"Bekor qilish", "Orqaga", "Bosh menyu", "/cancel"}:
@@ -701,6 +703,7 @@ async def on_message(message: Message, state: FSMContext, bot: Bot) -> None:
             referral = text.split("ref_", 1)[1] if "ref_" in text else None
             async with SessionFactory.begin() as db:
                 await customer(db, sender.id, sender.full_name, referral)
+                await remember_username(db, sender.id, getattr(sender, "username", None))
             await state.clear()
             await message.answer(
                 "☕ COFFEEUP ga xush kelibsiz!\n\nSevimli kofengiz — bir necha tugma narida.\nIchimlikni tanlang, didingizga moslang va buyurtma bering.\n\n👇 Boshlash uchun «☕ Kofe buyurtma qilish» ni bosing.",
@@ -958,6 +961,8 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot: Bot) -> None
     answered = False
     try:
         async with _user_lock(sender.id):
+            async with SessionFactory.begin() as db:
+                await remember_username(db, sender.id, getattr(sender, "username", None))
             data = await state.get_data()
             if action == "branch":
                 async with SessionFactory() as db:

@@ -325,22 +325,35 @@ async def on_message(message: Message, state: FSMContext, bot):
                     )
                 else:
                     parsed = _parse_telegram_id_input(text)
-                    if parsed is None:
-                        result = (
-                            "⚠️ <b>Faqat @username bilan admin qo‘shib bo‘lmaydi</b> (Telegram API va xavfsizlik cheklovi).\n\n"
-                            "Quyidagilardan birini yuboring:\n"
-                            "• Raqamli Telegram ID: <code>123456789</code>\n"
-                            "• ID va ism: <code>123456789 Ali</code>\n"
-                            "• Yoki odamning <b>kontaktini</b> / biror <b>xabarini forward</b> qiling.\n\n"
-                            "Agar ID ni bilmasangiz, <b>🔗 Tezkor taklif havolasi</b> yaratib yuboring.",
-                            [[("🔗 Tezkor taklif havolasi", "addadmin_link")], [("👑 Adminlar", "admins:0")]] + HOME,
-                        )
-                    else:
+                    username_input = _parse_telegram_username_input(text) if parsed is None else None
+                    if parsed is not None:
                         tg_id, custom_name = parsed
                         added = await telegram_admin.grant_by_telegram_id(db, actor, tg_id, name=custom_name)
                         await state.clear()
                         result = _admin_detail_card(
                             added, actor, notice="✅ Yangi admin qo‘shildi! Endi /admin orqali kirishi mumkin."
+                        )
+                    elif username_input is not None:
+                        username, custom_name = username_input
+                        added = await telegram_admin.grant_by_telegram_username(
+                            db, actor, username, name=custom_name
+                        )
+                        await state.clear()
+                        result = _admin_detail_card(
+                            added,
+                            actor,
+                            notice="✅ Telegram username orqali admin qo‘shildi! Endi /admin orqali kirishi mumkin.",
+                        )
+                    else:
+                        result = (
+                            "⚠️ <b>Telegram ID yoki @username kiriting</b> (username orqali topish uchun u odam botga avval /start yuborgan bo‘lishi kerak).\n\n"
+                            "Quyidagilardan birini yuboring:\n"
+                            "• Raqamli Telegram ID: <code>123456789</code>\n"
+                            "• ID va ism: <code>123456789 Ali</code>\n"
+                            "• Username: <code>@ali_user</code> (ixtiyoriy ism bilan: <code>@ali_user Ali</code>)\n"
+                            "• Yoki odamning <b>kontaktini</b> / biror <b>xabarini forward</b> qiling.\n\n"
+                            "Agar ID ni bilmasangiz, <b>🔗 Tezkor taklif havolasi</b> yaratib yuboring.",
+                            [[("🔗 Tezkor taklif havolasi", "addadmin_link")], [("👑 Adminlar", "admins:0")]] + HOME,
                         )
             elif current == "admin_add_link":
                 require(1 <= len(text) <= 120, "INVALID_NAME", "Admin ismini kiriting (1–120 belgi)")
@@ -440,6 +453,18 @@ def _parse_telegram_id_input(text: str) -> tuple[int, str] | None:
     if not id_part.isdecimal() or int(id_part) <= 0:
         return None
     return int(id_part), name_raw.strip()
+
+
+def _parse_telegram_username_input(text: str) -> tuple[str, str] | None:
+    cleaned = text.strip()
+    if not cleaned.startswith("@"):
+        return None
+    parts = cleaned.split(None, 1)
+    username = parts[0]
+    if telegram_admin.normalize_username(username) is None:
+        return None
+    name = parts[1].strip() if len(parts) > 1 else ""
+    return username, name
 
 
 async def _admin_list(db, page: int) -> tuple[str, list]:
@@ -609,7 +634,7 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                 result = (
                     "<b>➕ Yangi admin qo‘shish</b>\n\n"
                     "Bot ichidan yangi admin qo‘shish usulini tanlang:\n"
-                    "• <b>Telegram ID / Kontakt</b> — raqamli ID kiriting, kontakt yuboring yoki xabarini forward qiling.\n"
+                    "• <b>Telegram ID / Username / Kontakt</b> — raqamli ID, @username kiriting, kontakt yuboring yoki xabarini forward qiling. Username bo‘yicha topish uchun u odam botga oldin /start yuborgan bo‘lishi kerak.\n"
                     "• <b>Taklif havolasi</b> — faqat ismini kiriting, 20 daqiqalik bir martalik havola beriladi.\n"
                     "• <b>Web adminni ulash</b> — web panelda ochilgan adminni bog‘lash.",
                     [
@@ -625,9 +650,10 @@ async def on_callback(query: CallbackQuery, state: FSMContext, bot):
                     "<b>🆔 Yangi adminning Telegram ID sini yuboring</b>\n\n"
                     "Quyidagilardan birini yuboring:\n"
                     "• Raqamli Telegram ID: <code>123456789</code>\n"
+                    "• Telegram username: <code>@ali_user</code> (u odam botga oldin /start yuborgan bo‘lishi kerak)\n"
                     "• ID va ism: <code>123456789 Ali</code>\n"
                     "• Yangi adminning <b>kontaktini</b> yoki biror <b>xabarini forward</b> qiling\n\n"
-                    "ℹ️ Faqat @username bilan qo‘shib bo‘lmaydi (Telegram cheklovi va xavfsizlik sababidan).",
+                    "ℹ️ Username bo‘yicha topish uchun u foydalanuvchi botga avval /start yuborgan bo‘lishi kerak. Topilmasa bir martalik taklif havolasidan foydalaning.",
                     [[("🔗 Taklif havolasi yaratish", "addadmin_link")], [("⬅️ Orqaga", "addadmin")]] + HOME,
                 )
             elif action == "addadmin_link":
